@@ -1,37 +1,18 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Coffee, Eye, LayoutDashboard, ReceiptText, Store, Tablet } from 'lucide-react';
+import { Coffee, LayoutDashboard, ReceiptText, Store, Tablet } from 'lucide-react';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Website', icon: Store },
   { href: '/kiosk', label: 'Counter Tablet', icon: Tablet },
   { href: '/pos', label: 'Billing & Kitchen', icon: ReceiptText },
   { href: '/admin', label: 'Admin Panel', icon: LayoutDashboard },
-  { href: '/preview', label: 'Preview', icon: Eye },
 ];
-
-function subscribeNoop() {
-  return () => {};
-}
-
-function getIsEmbedded(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.self !== window.top;
-}
-
-function getServerEmbedded(): boolean {
-  return false;
-}
 
 export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
   const pathname = usePathname();
-  const isEmbedded = useSyncExternalStore(subscribeNoop, getIsEmbedded, getServerEmbedded);
-  const visibleItems = isEmbedded
-    ? NAV_ITEMS.filter((item) => item.href !== '/preview')
-    : NAV_ITEMS;
 
   return (
     <header className="no-print sticky top-0 z-40 border-b border-[#F1D8D6] bg-white/95 backdrop-blur-md">
@@ -56,7 +37,7 @@ export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
         </Link>
 
         <nav className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3]">
-          {visibleItems.map(({ href, label, icon: Icon }) => {
+          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href;
             return (
               <Link
