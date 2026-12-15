@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { Printer, X } from 'lucide-react';
 import { formatDateTime, formatINR, type PublicShopSettings } from '@/lib/client-api';
 import type { Order } from '@/lib/types';
@@ -8,18 +9,24 @@ import { buildUpiUri, QrCodeBox } from './QrCodeBox';
 export function ThermalReceiptModal({
   order,
   settings,
+  initialMode = 'bill',
   onClose,
 }: {
   order: Order;
   settings: PublicShopSettings;
+  initialMode?: 'bill' | 'kot';
   onClose: () => void;
 }) {
+  const [mode, setMode] = useState<'bill' | 'kot'>(initialMode);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
       <div className="no-print flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
           <div>
-            <h3 className="font-bold text-stone-900">Tax Invoice / Bill Preview</h3>
+            <h3 className="font-bold text-stone-900">
+              {mode === 'kot' ? 'Kitchen Order Ticket (KOT)' : 'Tax Invoice / Customer Bill'}
+            </h3>
             <p className="text-xs text-stone-500">
               Token #{order.tokenNumber} ({order.id}) &bull; 58mm/80mm Print
             </p>
@@ -33,9 +40,37 @@ export function ThermalReceiptModal({
           </button>
         </div>
 
+        {/* Toggle Bill vs KOT */}
+        <div className="flex gap-1.5 border-b border-stone-200 bg-stone-50 px-5 py-2.5">
+          <button
+            onClick={() => setMode('bill')}
+            className={`flex-1 rounded-xl py-1.5 text-xs font-bold transition ${
+              mode === 'bill'
+                ? 'bg-[#C30B12] text-white'
+                : 'bg-white text-stone-600 ring-1 ring-stone-200'
+            }`}
+          >
+            Customer Bill
+          </button>
+          <button
+            onClick={() => setMode('kot')}
+            className={`flex-1 rounded-xl py-1.5 text-xs font-bold transition ${
+              mode === 'kot'
+                ? 'bg-[#C30B12] text-white'
+                : 'bg-white text-stone-600 ring-1 ring-stone-200'
+            }`}
+          >
+            Kitchen KOT Slip
+          </button>
+        </div>
+
         <div className="overflow-y-auto bg-stone-100 p-5">
           <div className="mx-auto w-[300px] rounded-xl border border-stone-200 bg-white p-5 font-mono text-xs text-stone-900 shadow-sm">
-            <ReceiptContent order={order} settings={settings} />
+            {mode === 'kot' ? (
+              <KotContent order={order} settings={settings} />
+            ) : (
+              <ReceiptContent order={order} settings={settings} />
+            )}
           </div>
         </div>
 
@@ -51,14 +86,80 @@ export function ThermalReceiptModal({
             className="flex items-center gap-2 rounded-xl bg-[#C30B12] px-4 py-2 text-sm font-semibold text-white hover:bg-[#9B080E]"
           >
             <Printer className="h-4 w-4 text-[#FAC50F]" />
-            Print Receipt
+            Print {mode === 'kot' ? 'KOT' : 'Receipt'}
           </button>
         </div>
       </div>
 
       {/* Hidden on screen, visible only when window.print() runs */}
       <div className="print-only-receipt hidden">
-        <ReceiptContent order={order} settings={settings} />
+        {mode === 'kot' ? (
+          <KotContent order={order} settings={settings} />
+        ) : (
+          <ReceiptContent order={order} settings={settings} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function KotContent({
+  order,
+  settings,
+}: {
+  order: Order;
+  settings: PublicShopSettings;
+}) {
+  return (
+    <div className="space-y-2.5 text-[12px] leading-relaxed">
+      <div className="text-center">
+        <div className="text-xs font-bold uppercase tracking-widest">
+          *** KITCHEN KOT ***
+        </div>
+        <div className="text-sm font-bold">{settings.shopName}</div>
+        <div className="mt-1 text-xl font-bold">TOKEN #{order.tokenNumber}</div>
+      </div>
+
+      <div className="border-t border-dashed border-stone-400 pt-2 text-[11px]">
+        <div className="flex justify-between">
+          <span>Order:</span>
+          <span>{order.id}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>Time:</span>
+          <span>{formatDateTime(order.createdAt)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>Type:</span>
+          <span className="font-bold uppercase">
+            {order.orderType === 'takeaway' ? 'PARCEL' : 'DINE-IN'}
+            {order.tableLabel ? ` (${order.tableLabel})` : ''}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span>Guest:</span>
+          <span>{order.customerName}</span>
+        </div>
+      </div>
+
+      <div className="border-t border-b border-dashed border-stone-400 py-2">
+        {order.items.map((item, idx) => (
+          <div key={`${item.menuItemId}-${idx}`} className="mb-2">
+            <div className="text-sm font-bold">
+              {item.qty} x {item.name}
+            </div>
+            {item.notes.length > 0 || item.customNote ? (
+              <div className="pl-3 text-[11px] font-bold uppercase">
+                &gt; {[...item.notes, item.customNote].filter(Boolean).join(' | ')}
+              </div>
+            ) : null}
+          </div>
+        ))}
+        {order.orderNote ? (
+          <div className="mt-1 border-t border-dotted border-stone-400 pt-1 text-[11px] font-bold">
+            ORDER NOTE: {order.orderNote}
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -121,6 +222,8 @@ function ReceiptContent({
           <span className="uppercase">
             {order.paymentStatus === 'paid'
               ? `PAID (${order.paymentMethod || 'CASH'})`
+              : order.upiClaimed
+              ? 'UPI CLAIMED'
               : 'UNPAID'}
           </span>
         </div>
@@ -179,9 +282,21 @@ function ReceiptContent({
           <span>Subtotal</span>
           <span>{formatINR(order.subtotal)}</span>
         </div>
+        {order.promoCode && (order.promoDiscount ?? 0) > 0 ? (
+          <div className="flex justify-between">
+            <span>Promo ({order.promoCode})</span>
+            <span>-{formatINR(order.promoDiscount ?? 0)}</span>
+          </div>
+        ) : null}
+        {order.loyaltyRewardApplied && (order.loyaltyDiscount ?? 0) > 0 ? (
+          <div className="flex justify-between">
+            <span>10th Chai Reward</span>
+            <span>-{formatINR(order.loyaltyDiscount ?? 0)}</span>
+          </div>
+        ) : null}
         {order.discount > 0 ? (
           <div className="flex justify-between">
-            <span>Discount</span>
+            <span>Total Discount</span>
             <span>-{formatINR(order.discount)}</span>
           </div>
         ) : null}
@@ -197,10 +312,17 @@ function ReceiptContent({
         </div>
       </div>
 
-      {upiUri ? (
+      {upiUri && order.paymentStatus !== 'paid' ? (
         <div className="flex flex-col items-center gap-1 border-t border-dashed border-stone-400 pt-2 text-center text-[10px]">
           <QrCodeBox value={upiUri} size={96} alt="UPI Payment QR" />
           <div>Scan &amp; Pay: {settings.upiId}</div>
+        </div>
+      ) : null}
+
+      {settings.googleReviewUrl ? (
+        <div className="flex flex-col items-center gap-1 border-t border-dashed border-stone-400 pt-2 text-center text-[10px]">
+          <QrCodeBox value={settings.googleReviewUrl} size={76} alt="Google Review QR" />
+          <div>Loved our chai? Scan to review {settings.shopName}!</div>
         </div>
       ) : null}
 

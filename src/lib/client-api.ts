@@ -2,6 +2,8 @@ import type {
   CustomerLoyalty,
   MenuItem,
   Order,
+  PettyExpense,
+  PromoCode,
   ShopSettings,
   StoreHealth,
 } from './types';
@@ -37,6 +39,46 @@ export function subscribeSync(
     }
   };
   return () => ch.close();
+}
+
+export function subscribeOrdersStream(
+  onOrders: (orders: Order[]) => void
+): () => void {
+  if (typeof window === 'undefined' || !('EventSource' in window)) {
+    return () => {};
+  }
+  let closed = false;
+  let es: EventSource | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const connect = () => {
+    if (closed) return;
+    es = new EventSource('/api/orders/stream');
+    es.addEventListener('orders', (event) => {
+      try {
+        const parsed = JSON.parse((event as MessageEvent).data) as { orders?: Order[] };
+        if (Array.isArray(parsed.orders)) {
+          onOrders(parsed.orders);
+        }
+      } catch {
+        // Ignore parse error
+      }
+    });
+    es.onerror = () => {
+      es?.close();
+      es = null;
+      if (!closed) {
+        retryTimer = setTimeout(connect, 3500);
+      }
+    };
+  };
+
+  connect();
+  return () => {
+    closed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    es?.close();
+  };
 }
 
 export function formatINR(amount: number): string {
@@ -103,4 +145,53 @@ export async function fetchCustomers(): Promise<CustomerLoyalty[]> {
   if (!res.ok) throw new Error('Failed to load customers');
   const data = (await res.json()) as { customers: CustomerLoyalty[] };
   return data.customers;
+}
+
+export async function fetchExpenses(): Promise<PettyExpense[]> {
+  const res = await fetch(`/api/expenses?_t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load expenses');
+  const data = (await res.json()) as { expenses: PettyExpense[] };
+  return data.expenses;
+}
+
+export async function fetchPromos(): Promise<PromoCode[]> {
+  const res = await fetch(`/api/promos?_t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load promos');
+  const data = (await res.json()) as { promos: PromoCode[] };
+  return data.promos;
+}
+
+export async function validatePromo(
+  code: string,
+  subtotal: number
+): Promise<{ valid: boolean; discount: number; reason?: string }> {
+  const res = await fetch(
+    `/api/promos?validate=${encodeURIComponent(code)}&subtotal=${subtotal}&_t=${Date.now()}`,
+    { cache: 'no-store' }
+  );
+  if (!res.ok) return { valid: false, discount: 0, reason: 'Could not verify code' };
+  return (await res.json()) as { valid: boolean; discount: number; reason?: string };
+}
+
+export async function checkLoyaltyByPhone(phone: string): Promise<{
+  found: boolean;
+  visits: number;
+  rewardsRedeemed: number;
+  freeChaiAvailable: boolean;
+  stamps: number;
+}> {
+  const res = await fetch(
+    `/api/loyalty?phone=${encodeURIComponent(phone)}&_t=${Date.now()}`,
+    { cache: 'no-store' }
+  );
+  if (!res.ok) {
+    return { found: false, visits: 0, rewardsRedeemed: 0, freeChaiAvailable: false, stamps: 0 };
+  }
+  return (await res.json()) as {
+    found: boolean;
+    visits: number;
+    rewardsRedeemed: number;
+    freeChaiAvailable: boolean;
+    stamps: number;
+  };
 }

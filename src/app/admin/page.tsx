@@ -19,10 +19,12 @@ import {
   Settings,
   Sparkles,
   Star,
+  Tag,
   Trash2,
   Users,
   UtensilsCrossed,
   Volume2,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AppNav } from '@/components/AppNav';
@@ -33,9 +35,11 @@ import { ThermalReceiptModal } from '@/components/ThermalReceipt';
 import {
   broadcastSync,
   fetchCustomers,
+  fetchExpenses,
   fetchHealth,
   fetchMenu,
   fetchOrders,
+  fetchPromos,
   fetchSettings,
   formatDateTime,
   formatINR,
@@ -47,12 +51,14 @@ import type {
   DietaryType,
   MenuItem,
   Order,
+  PettyExpense,
+  PromoCode,
   StoreHealth,
   VoiceLocale,
 } from '@/lib/types';
 import { announceOrderReady, unlockAudio } from '@/lib/voice';
 
-type AdminTab = 'overview' | 'menu' | 'orders' | 'loyalty' | 'settings';
+type AdminTab = 'overview' | 'menu' | 'orders' | 'marketing' | 'settings';
 type DateRangePreset = 'today' | 'yesterday' | '7d' | 'all' | 'custom';
 
 function toLocalYmd(date: Date): string {
@@ -67,6 +73,8 @@ export default function AdminPage() {
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<CustomerLoyalty[]>([]);
+  const [expenses, setExpenses] = useState<PettyExpense[]>([]);
+  const [promos, setPromos] = useState<PromoCode[]>([]);
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [health, setHealth] = useState<StoreHealth | null>(null);
   const [todayYmd, setTodayYmd] = useState('');
@@ -81,15 +89,28 @@ export default function AdminPage() {
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
 
-  // Z-Report cash drawer inputs
+  // Z-Report & Petty Cash inputs
   const [openingFloat, setOpeningFloat] = useState('500');
   const [actualDrawerCash, setActualDrawerCash] = useState('');
+  const [expCategory, setExpCategory] = useState('Milk & Dairy');
+  const [expDesc, setExpDesc] = useState('');
+  const [expAmount, setExpAmount] = useState('');
+  const [expCash, setExpCash] = useState(true);
+  const [printArtifact, setPrintArtifact] = useState<'zreport' | 'qrposter'>('zreport');
 
   // Menu manager state
   const [menuSearch, setMenuSearch] = useState('');
   const [menuSection, setMenuSection] = useState('All');
   const [menuFlagFilter, setMenuFlagFilter] = useState<'all' | 'unverified' | 'soldout'>('all');
   const [editingItem, setEditingItem] = useState<Partial<MenuItem> | null>(null);
+  const [bulkMode, setBulkMode] = useState<'flat' | 'percent'>('flat');
+  const [bulkValue, setBulkValue] = useState('5');
+
+  // Promo builder state
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [promoType, setPromoType] = useState<'flat' | 'percent'>('flat');
+  const [promoValue, setPromoValue] = useState('10');
+  const [promoMinOrder, setPromoMinOrder] = useState('50');
 
   // Orders ledger state
   const [orderSearch, setOrderSearch] = useState('');
@@ -114,10 +135,16 @@ export default function AdminPage() {
         fetchSettings(),
         fetchHealth(),
       ]);
-      const c = await fetchCustomers().catch(() => []);
+      const [c, ex, pr] = await Promise.all([
+        fetchCustomers().catch(() => []),
+        fetchExpenses().catch(() => []),
+        fetchPromos().catch(() => []),
+      ]);
       setMenu(m);
       setOrders(o);
       setCustomers(c);
+      setExpenses(ex);
+      setPromos(pr);
       setSettings(s);
       setSettingsForm(s);
       setHealth(h);
@@ -142,22 +169,32 @@ export default function AdminPage() {
     return () => clearTimeout(t);
   }, [loadAll]);
 
-  const dateFilteredOrders = useMemo(() => {
-    if (datePreset === 'all') return orders;
-    return orders.filter((o) => {
-      const d = new Date(o.createdAt);
-      const ymd = toLocalYmd(d);
-      if (datePreset === 'today') return todayYmd ? ymd === todayYmd : true;
-      if (datePreset === 'yesterday') return yesterdayYmd ? ymd === yesterdayYmd : false;
-      if (datePreset === '7d') return sevenDaysAgoMs ? d.getTime() >= sevenDaysAgoMs : true;
-      if (datePreset === 'custom') {
-        if (customStart && ymd < customStart) return false;
-        if (customEnd && ymd > customEnd) return false;
-        return true;
-      }
+  function matchesDateFilter(iso: string): boolean {
+    if (datePreset === 'all') return true;
+    const d = new Date(iso);
+    const ymd = toLocalYmd(d);
+    if (datePreset === 'today') return todayYmd ? ymd === todayYmd : true;
+    if (datePreset === 'yesterday') return yesterdayYmd ? ymd === yesterdayYmd : false;
+    if (datePreset === '7d') return sevenDaysAgoMs ? d.getTime() >= sevenDaysAgoMs : true;
+    if (datePreset === 'custom') {
+      if (customStart && ymd < customStart) return false;
+      if (customEnd && ymd > customEnd) return false;
       return true;
-    });
-  }, [orders, datePreset, todayYmd, yesterdayYmd, sevenDaysAgoMs, customStart, customEnd]);
+    }
+    return true;
+  }
+
+  const dateFilteredOrders = useMemo(
+    () => orders.filter((o) => matchesDateFilter(o.createdAt)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orders, datePreset, todayYmd, yesterdayYmd, sevenDaysAgoMs, customStart, customEnd]
+  );
+
+  const dateFilteredExpenses = useMemo(
+    () => expenses.filter((e) => matchesDateFilter(e.createdAt)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [expenses, datePreset, todayYmd, yesterdayYmd, sevenDaysAgoMs, customStart, customEnd]
+  );
 
   // Analytics & Z-Report
   const analytics = useMemo(() => {
@@ -185,6 +222,11 @@ export default function AdminPage() {
       }
     }
 
+    const totalExpenses = dateFilteredExpenses.reduce((s, e) => s + e.amount, 0);
+    const cashExpenses = dateFilteredExpenses
+      .filter((e) => e.paidFromCash)
+      .reduce((s, e) => s + e.amount, 0);
+
     const itemCounts = new Map<string, { name: string; qty: number; revenue: number }>();
     for (const o of validOrders) {
       for (const item of o.items) {
@@ -197,7 +239,7 @@ export default function AdminPage() {
     const topItems = [...itemCounts.values()].sort((a, b) => b.qty - a.qty).slice(0, 6);
 
     const floatNum = Number(openingFloat) || 0;
-    const expectedCash = floatNum + cashTotal;
+    const expectedCash = Math.round((floatNum + cashTotal - cashExpenses) * 100) / 100;
     const actualNum = actualDrawerCash.trim() !== '' ? Number(actualDrawerCash) : null;
     const cashVariance = actualNum !== null ? actualNum - expectedCash : null;
 
@@ -211,6 +253,8 @@ export default function AdminPage() {
       upiTotal,
       cashTotal,
       cardTotal,
+      totalExpenses,
+      cashExpenses,
       unpaidTotal: validOrders
         .filter((o) => o.paymentStatus !== 'paid')
         .reduce((s, o) => s + o.total, 0),
@@ -218,7 +262,7 @@ export default function AdminPage() {
       cashVariance,
       topItems,
     };
-  }, [dateFilteredOrders, openingFloat, actualDrawerCash]);
+  }, [dateFilteredOrders, dateFilteredExpenses, openingFloat, actualDrawerCash]);
 
   const unverifiedCount = useMemo(() => menu.filter((m) => !m.verified).length, [menu]);
 
@@ -285,6 +329,31 @@ export default function AdminPage() {
     showToast(`${section} marked ${available ? 'In Stock' : 'Sold Out'}`);
   }
 
+  async function applyBulkPriceAdjust() {
+    if (menuSection === 'All') return;
+    const num = Number(bulkValue);
+    if (!Number.isFinite(num) || num === 0) return;
+    const res = await fetch('/api/menu', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'bulk_price_adjust',
+        section: menuSection,
+        mode: bulkMode,
+        value: num,
+      }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { items: MenuItem[] };
+    setMenu(data.items);
+    broadcastSync('menu');
+    showToast(
+      `Adjusted ${menuSection} prices by ${num > 0 ? '+' : ''}${num}${
+        bulkMode === 'percent' ? '%' : '₹'
+      }`
+    );
+  }
+
   async function saveMenuModal() {
     if (
       !editingItem?.name?.trim() ||
@@ -320,6 +389,81 @@ export default function AdminPage() {
       setMenu((prev) => prev.filter((m) => m.id !== item.id));
       broadcastSync('menu');
       showToast(`Removed ${item.name}`);
+    }
+  }
+
+  async function createExpense() {
+    if (!expDesc.trim() || Number(expAmount) <= 0) return;
+    const res = await fetch('/api/expenses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: expCategory,
+        description: expDesc,
+        amount: Number(expAmount),
+        paidFromCash: expCash,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { expense: PettyExpense };
+      setExpenses((prev) => [data.expense, ...prev]);
+      setExpDesc('');
+      setExpAmount('');
+      showToast(`Logged expense: ${data.expense.description}`);
+    }
+  }
+
+  async function removeExpense(id: string) {
+    const res = await fetch(`/api/expenses?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setExpenses((prev) => prev.filter((e) => e.id !== id));
+    }
+  }
+
+  async function createOrUpdatePromo() {
+    if (!promoCodeInput.trim()) return;
+    const res = await fetch('/api/promos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: promoCodeInput,
+        discountType: promoType,
+        discountValue: Number(promoValue) || 10,
+        minOrder: Number(promoMinOrder) || 0,
+        active: true,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { promo: PromoCode };
+      setPromos((prev) => {
+        const rest = prev.filter((p) => p.code !== data.promo.code);
+        return [...rest, data.promo].sort((a, b) => a.code.localeCompare(b.code));
+      });
+      setPromoCodeInput('');
+      showToast(`Saved promo code ${data.promo.code}`);
+    }
+  }
+
+  async function togglePromoActive(p: PromoCode) {
+    const res = await fetch('/api/promos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...p, active: !p.active }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { promo: PromoCode };
+      setPromos((prev) => prev.map((x) => (x.code === data.promo.code ? data.promo : x)));
+    }
+  }
+
+  async function removePromo(code: string) {
+    const res = await fetch(`/api/promos?code=${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setPromos((prev) => prev.filter((p) => p.code !== code));
     }
   }
 
@@ -398,6 +542,13 @@ export default function AdminPage() {
     }
   }
 
+  function triggerPrint(target: 'zreport' | 'qrposter') {
+    setPrintArtifact(target);
+    setTimeout(() => {
+      window.print();
+    }, 80);
+  }
+
   function downloadCsv(filename: string, rows: string[][]) {
     const csv = rows
       .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
@@ -437,6 +588,7 @@ export default function AdminPage() {
         'Type',
         'Customer',
         'Phone',
+        'Promo',
         'Items',
         'Subtotal',
         'Discount',
@@ -454,6 +606,7 @@ export default function AdminPage() {
         o.orderType,
         o.customerName,
         o.customerPhone ?? '',
+        o.promoCode ?? '',
         o.items
           .map(
             (i) =>
@@ -474,11 +627,12 @@ export default function AdminPage() {
 
   function exportCustomersCsv() {
     const rows = [
-      ['Phone', 'Name', 'Visits', 'Loyalty Stamps (of 10)', 'Total Spent (₹)', 'Last Visit'],
+      ['Phone', 'Name', 'Visits', 'Rewards Redeemed', 'Stamps (of 10)', 'Total Spent (₹)', 'Last Visit'],
       ...customers.map((c) => [
         c.phone,
         c.name,
         String(c.visits),
+        String(c.rewardsRedeemed),
         String(c.visits % 10),
         String(c.totalSpent),
         formatDateTime(c.lastVisitAt),
@@ -492,7 +646,7 @@ export default function AdminPage() {
     : '';
 
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="min-h-screen bg-[#FFF8F6]">
       <AppNav shopName={settings.shopName} />
 
       <PinGate title="Admin Control Panel" requirePin={settings.requirePin}>
@@ -507,7 +661,7 @@ export default function AdminPage() {
                 </h1>
               </div>
               <p className="mt-0.5 text-xs text-[#6B4C4E]">
-                One control center managing your Website, Counter Tablet, Billing POS, and Loyalty.
+                One control center for Website, Counter Tablet, Billing POS, Expenses &amp; Marketing.
               </p>
             </div>
 
@@ -518,7 +672,7 @@ export default function AdminPage() {
                     ['overview', 'Overview & Z-Report', BarChart3],
                     ['menu', `Menu (${menu.length})`, UtensilsCrossed],
                     ['orders', `Bills (${filteredOrders.length})`, ReceiptText],
-                    ['loyalty', `Loyalty (${customers.length})`, Users],
+                    ['marketing', `Promos & Loyalty (${customers.length})`, Users],
                     ['settings', 'Settings & QR', Settings],
                   ] as const
                 ).map(([id, label, Icon]) => (
@@ -552,7 +706,7 @@ export default function AdminPage() {
             </div>
           </div>
 
-          {/* Date Range Bar (visible on Overview & Orders) */}
+          {/* Date Range Bar */}
           {!loading && (tab === 'overview' || tab === 'orders') ? (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F1D8D6] bg-white px-4 py-3">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -672,13 +826,13 @@ export default function AdminPage() {
                 </div>
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
-                    Pending / Cancelled
+                    Expenses &amp; Discounts
                   </div>
                   <div className="mt-2 space-y-1 text-xs font-semibold text-[#1B1112]">
                     <div className="flex justify-between">
-                      <span>Unpaid Bills</span>
+                      <span>Petty Expenses</span>
                       <span className="font-mono text-[#C30B12]">
-                        {formatINR(analytics.unpaidTotal)}
+                        -{formatINR(analytics.totalExpenses)}
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -693,88 +847,186 @@ export default function AdminPage() {
                 </div>
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
-                    Menu &amp; Loyalty
+                    Unpaid &amp; Loyalty
                   </div>
-                  <div className="mt-2 font-mono text-3xl font-bold text-[#1B1112]">
-                    {menu.length}
+                  <div className="mt-2 font-mono text-3xl font-bold text-[#C30B12]">
+                    {formatINR(analytics.unpaidTotal)}
                   </div>
                   <div className="mt-1 text-xs text-[#6B4C4E]">
-                    {menu.filter((m) => m.available).length} in stock &bull; {customers.length}{' '}
-                    loyalty guests
+                    Pending collection &bull; {customers.length} loyalty guests
                   </div>
                 </div>
               </div>
 
               <div className="grid gap-6 lg:grid-cols-12">
-                {/* Z-Report Cash Drawer Reconciliation */}
-                <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6 lg:col-span-6">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-display text-xl font-bold text-[#1B1112]">
-                      Shift Closing (Z-Report)
-                    </h2>
-                    <button
-                      onClick={() => window.print()}
-                      className="flex items-center gap-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-1.5 text-xs font-bold text-[#1B1112] hover:bg-[#FFF1EE]"
-                    >
-                      <Printer className="h-3.5 w-3.5" />
-                      Print Report
-                    </button>
-                  </div>
+                {/* Z-Report + Petty Cash Expenses */}
+                <div className="space-y-6 lg:col-span-6">
+                  <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                        Shift Closing (Z-Report)
+                      </h2>
+                      <button
+                        onClick={() => triggerPrint('zreport')}
+                        className="flex items-center gap-1 rounded-xl bg-[#C30B12] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#9B080E]"
+                      >
+                        <Printer className="h-3.5 w-3.5 text-[#FAC50F]" />
+                        Print Z-Report
+                      </button>
+                    </div>
 
-                  <div className="mt-4 grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-[11px] font-bold text-[#6B4C4E]">
-                        Opening Cash Float (₹)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={openingFloat}
-                        onChange={(e) => setOpeningFloat(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm font-bold"
-                      />
+                    <div className="mt-4 grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[11px] font-bold text-[#6B4C4E]">
+                          Opening Cash Float (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={openingFloat}
+                          onChange={(e) => setOpeningFloat(e.target.value)}
+                          className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-bold text-[#6B4C4E]">
+                          Actual Cash Counted (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={actualDrawerCash}
+                          onChange={(e) => setActualDrawerCash(e.target.value)}
+                          placeholder="Count drawer..."
+                          className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm font-bold"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="text-[11px] font-bold text-[#6B4C4E]">
-                        Actual Cash Counted (₹)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={actualDrawerCash}
-                        onChange={(e) => setActualDrawerCash(e.target.value)}
-                        placeholder="Count drawer..."
-                        className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm font-bold"
-                      />
-                    </div>
-                  </div>
 
-                  <div className="mt-4 space-y-2 rounded-2xl bg-[#FFF8F6] p-4 text-xs">
-                    <div className="flex justify-between">
-                      <span>Expected Cash in Drawer (Float + Cash Sales)</span>
-                      <span className="font-mono font-bold text-[#1B1112]">
-                        {formatINR(analytics.expectedCash)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Digital Collected (UPI + Card)</span>
-                      <span className="font-mono font-bold text-emerald-800">
-                        {formatINR(analytics.upiTotal + analytics.cardTotal)}
-                      </span>
-                    </div>
-                    {analytics.cashVariance !== null ? (
-                      <div className="flex justify-between border-t border-[#F1D8D6] pt-2 text-sm font-bold">
-                        <span>Drawer Variance</span>
-                        <span
-                          className={`font-mono ${
-                            Math.abs(analytics.cashVariance) < 1
-                              ? 'text-emerald-700'
-                              : 'text-[#C30B12]'
-                          }`}
-                        >
-                          {analytics.cashVariance >= 0 ? '+' : ''}
-                          {formatINR(analytics.cashVariance)}
+                    <div className="mt-4 space-y-2 rounded-2xl bg-[#FFF8F6] p-4 text-xs">
+                      <div className="flex justify-between">
+                        <span>Cash Sales (+)</span>
+                        <span className="font-mono font-semibold">
+                          {formatINR(analytics.cashTotal)}
                         </span>
+                      </div>
+                      <div className="flex justify-between text-[#C30B12]">
+                        <span>Cash Petty Expenses (-)</span>
+                        <span className="font-mono font-semibold">
+                          -{formatINR(analytics.cashExpenses)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between border-t border-[#F1D8D6] pt-1.5 font-bold">
+                        <span>Expected Cash in Drawer</span>
+                        <span className="font-mono text-[#1B1112]">
+                          {formatINR(analytics.expectedCash)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Digital Collected (UPI + Card)</span>
+                        <span className="font-mono font-bold text-emerald-800">
+                          {formatINR(analytics.upiTotal + analytics.cardTotal)}
+                        </span>
+                      </div>
+                      {analytics.cashVariance !== null ? (
+                        <div className="flex justify-between border-t border-[#F1D8D6] pt-2 text-sm font-bold">
+                          <span>Drawer Variance</span>
+                          <span
+                            className={`font-mono ${
+                              Math.abs(analytics.cashVariance) < 1
+                                ? 'text-emerald-700'
+                                : 'text-[#C30B12]'
+                            }`}
+                          >
+                            {analytics.cashVariance >= 0 ? '+' : ''}
+                            {formatINR(analytics.cashVariance)}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Petty Cash Expense Logger */}
+                  <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                    <div className="flex items-center gap-2">
+                      <Wallet className="h-5 w-5 text-[#C30B12]" />
+                      <h2 className="font-display text-lg font-bold text-[#1B1112]">
+                        Daily Petty Cash Expenses
+                      </h2>
+                    </div>
+                    <div className="mt-3 grid grid-cols-12 gap-2">
+                      <select
+                        value={expCategory}
+                        onChange={(e) => setExpCategory(e.target.value)}
+                        className="col-span-5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-semibold"
+                      >
+                        <option>Milk &amp; Dairy</option>
+                        <option>Tea &amp; Spices</option>
+                        <option>Snacks &amp; Bread</option>
+                        <option>Gas &amp; Utilities</option>
+                        <option>Staff</option>
+                        <option>Other</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={expDesc}
+                        onChange={(e) => setExpDesc(e.target.value)}
+                        placeholder="e.g. 10L Milk"
+                        className="col-span-4 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        value={expAmount}
+                        onChange={(e) => setExpAmount(e.target.value)}
+                        placeholder="₹"
+                        className="col-span-3 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 font-mono text-xs font-bold"
+                      />
+                    </div>
+                    <div className="mt-2.5 flex items-center justify-between">
+                      <label className="flex items-center gap-1.5 text-xs font-semibold text-[#5C3A3D]">
+                        <input
+                          type="checkbox"
+                          checked={expCash}
+                          onChange={(e) => setExpCash(e.target.checked)}
+                          className="h-4 w-4 accent-[#C30B12]"
+                        />
+                        Paid from Cash Drawer
+                      </label>
+                      <button
+                        onClick={() => void createExpense()}
+                        className="rounded-xl bg-[#C30B12] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#9B080E]"
+                      >
+                        + Add Expense
+                      </button>
+                    </div>
+
+                    {dateFilteredExpenses.length > 0 ? (
+                      <div className="mt-4 max-h-40 space-y-1.5 overflow-y-auto">
+                        {dateFilteredExpenses.map((ex) => (
+                          <div
+                            key={ex.id}
+                            className="flex items-center justify-between rounded-xl bg-[#FFF8F6] px-3 py-2 text-xs"
+                          >
+                            <div>
+                              <span className="font-bold text-[#1B1112]">{ex.description}</span>
+                              <span className="ml-1.5 text-[10px] text-[#6B4C4E]">
+                                ({ex.category} &bull; {ex.paidFromCash ? 'Cash' : 'Bank'})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-[#C30B12]">
+                                {formatINR(ex.amount)}
+                              </span>
+                              <button
+                                onClick={() => void removeExpense(ex.id)}
+                                className="text-stone-400 hover:text-rose-700"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     ) : null}
                   </div>
@@ -879,22 +1131,45 @@ export default function AdminPage() {
                       </option>
                     ))}
                   </select>
+
                   {menuSection !== 'All' ? (
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#F1D8D6] bg-[#FFF8F6] p-1">
                       <button
                         onClick={() => void toggleSectionStock(menuSection, true)}
-                        className="rounded-xl bg-emerald-100 px-2.5 py-2 text-[11px] font-bold text-emerald-900 hover:bg-emerald-200"
+                        className="rounded-lg bg-emerald-100 px-2 py-1 text-[11px] font-bold text-emerald-900"
                       >
-                        Section In Stock
+                        All In Stock
                       </button>
                       <button
                         onClick={() => void toggleSectionStock(menuSection, false)}
-                        className="rounded-xl bg-rose-100 px-2.5 py-2 text-[11px] font-bold text-rose-800 hover:bg-rose-200"
+                        className="rounded-lg bg-rose-100 px-2 py-1 text-[11px] font-bold text-rose-800"
                       >
-                        Section Sold Out
+                        All Sold Out
+                      </button>
+                      <input
+                        type="number"
+                        value={bulkValue}
+                        onChange={(e) => setBulkValue(e.target.value)}
+                        className="w-14 rounded-lg border border-[#ECCACA] bg-white px-2 py-1 font-mono text-[11px] font-bold"
+                        title="Positive or negative adjustment"
+                      />
+                      <select
+                        value={bulkMode}
+                        onChange={(e) => setBulkMode(e.target.value as 'flat' | 'percent')}
+                        className="rounded-lg border border-[#ECCACA] bg-white px-1.5 py-1 text-[11px] font-bold"
+                      >
+                        <option value="flat">₹</option>
+                        <option value="percent">%</option>
+                      </select>
+                      <button
+                        onClick={() => void applyBulkPriceAdjust()}
+                        className="rounded-lg bg-[#C30B12] px-2.5 py-1 text-[11px] font-bold text-white"
+                      >
+                        Adjust Prices
                       </button>
                     </div>
                   ) : null}
+
                   <button
                     onClick={() =>
                       setMenuFlagFilter((f) => (f === 'unverified' ? 'all' : 'unverified'))
@@ -944,7 +1219,7 @@ export default function AdminPage() {
                     className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
                   >
                     <Plus className="h-4 w-4" />
-                    Add Item
+                    Add Item / Combo
                   </button>
                 </div>
               </div>
@@ -957,7 +1232,7 @@ export default function AdminPage() {
                       <th className="px-4 py-3">Section</th>
                       <th className="px-4 py-3">Price</th>
                       <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Verification / Note</th>
+                      <th className="px-4 py-3">Verification / Tags</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1009,15 +1284,18 @@ export default function AdminPage() {
                                 Mark Verified
                               </button>
                             </div>
-                          ) : item.verificationNote ? (
-                            <span className="text-[11px] text-[#6B4C4E]">
-                              {item.verificationNote}
-                            </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Verified
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Verified
+                              </span>
+                              {item.upsellForSections?.length ? (
+                                <span className="rounded bg-[#FFF7E8] px-1.5 py-0.5 text-[10px] font-bold text-[#8F2800]">
+                                  Upsell
+                                </span>
+                              ) : null}
+                            </div>
                           )}
                         </td>
                         <td className="px-4 py-3 text-right">
@@ -1026,7 +1304,7 @@ export default function AdminPage() {
                               onClick={() =>
                                 void quickPatchMenuItem(item.id, { featured: !item.featured })
                               }
-                              title="Toggle Featured on Website"
+                              title="Toggle Featured"
                               className="rounded-lg p-1.5 text-stone-500 hover:bg-[#FFF7E8] hover:text-[#C30B12]"
                             >
                               <Star
@@ -1119,6 +1397,7 @@ export default function AdminPage() {
                             </div>
                             <div className="text-[11px] uppercase text-[#916E71]">
                               {o.source} &bull; {o.orderType}
+                              {o.promoCode ? ` • ${o.promoCode}` : ''}
                             </div>
                           </td>
                           <td className="max-w-xs px-4 py-3">
@@ -1168,70 +1447,187 @@ export default function AdminPage() {
             </div>
           ) : null}
 
-          {/* CUSTOMERS & LOYALTY TAB */}
-          {!loading && tab === 'loyalty' ? (
-            <div className="mt-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#F1D8D6] bg-white p-5">
-                <div>
-                  <h2 className="font-display text-xl font-bold text-[#1B1112]">
-                    Customer Loyalty &amp; WhatsApp List
-                  </h2>
-                  <p className="text-xs text-[#6B4C4E]">
-                    Walk-in guests who entered their mobile on the counter tablet (10th Masala Tea
-                    Free reward).
-                  </p>
+          {/* MARKETING, PROMO CODES & LOYALTY TAB */}
+          {!loading && tab === 'marketing' ? (
+            <div className="mt-6 space-y-6">
+              {/* Promo Codes & Attribution */}
+              <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Tag className="h-5 w-5 text-[#C30B12]" />
+                      <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                        Promo Codes &amp; Campaign Attribution
+                      </h2>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[#6B4C4E]">
+                      Create discount codes for Instagram Reels, WhatsApp broadcasts, or rainy-day
+                      chai offers and track revenue generated.
+                    </p>
+                  </div>
                 </div>
-                <button
-                  onClick={exportCustomersCsv}
-                  className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
-                >
-                  <Download className="h-4 w-4" />
-                  Export Customers CSV
-                </button>
+
+                <div className="mt-4 grid gap-2 sm:grid-cols-12">
+                  <input
+                    type="text"
+                    value={promoCodeInput}
+                    onChange={(e) => setPromoCodeInput(e.target.value)}
+                    placeholder="Code (e.g. CHAI10)"
+                    className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-bold uppercase sm:col-span-3"
+                  />
+                  <select
+                    value={promoType}
+                    onChange={(e) => setPromoType(e.target.value as 'flat' | 'percent')}
+                    className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-semibold sm:col-span-2"
+                  >
+                    <option value="flat">Flat ₹ Off</option>
+                    <option value="percent">% Off</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    value={promoValue}
+                    onChange={(e) => setPromoValue(e.target.value)}
+                    placeholder="Value"
+                    className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-xs font-bold sm:col-span-2"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={promoMinOrder}
+                    onChange={(e) => setPromoMinOrder(e.target.value)}
+                    placeholder="Min Order ₹"
+                    className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-xs font-bold sm:col-span-2"
+                  />
+                  <button
+                    onClick={() => void createOrUpdatePromo()}
+                    className="rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E] sm:col-span-3"
+                  >
+                    + Save Promo Code
+                  </button>
+                </div>
+
+                {promos.length > 0 ? (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-[#FFF1EE] text-[11px] font-bold uppercase text-[#6B4C4E]">
+                        <tr>
+                          <th className="py-2">Code</th>
+                          <th className="py-2">Offer</th>
+                          <th className="py-2">Redemptions</th>
+                          <th className="py-2">Revenue Driven</th>
+                          <th className="py-2">Status</th>
+                          <th className="py-2 text-right">Delete</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F9E4E2]">
+                        {promos.map((p) => (
+                          <tr key={p.code}>
+                            <td className="py-2.5 font-mono font-bold text-[#C30B12]">{p.code}</td>
+                            <td className="py-2.5">
+                              {p.discountType === 'percent'
+                                ? `${p.discountValue}% off`
+                                : `${formatINR(p.discountValue)} off`}{' '}
+                              (Min {formatINR(p.minOrder)})
+                            </td>
+                            <td className="py-2.5 font-mono font-bold">{p.redemptions}</td>
+                            <td className="py-2.5 font-mono font-bold text-emerald-800">
+                              {formatINR(p.totalRevenueGenerated)}
+                            </td>
+                            <td className="py-2.5">
+                              <button
+                                onClick={() => void togglePromoActive(p)}
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                  p.active
+                                    ? 'bg-emerald-100 text-emerald-900'
+                                    : 'bg-stone-200 text-stone-600'
+                                }`}
+                              >
+                                {p.active ? 'Active' : 'Paused'}
+                              </button>
+                            </td>
+                            <td className="py-2.5 text-right">
+                              <button
+                                onClick={() => void removePromo(p.code)}
+                                className="text-stone-400 hover:text-rose-700"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
               </div>
 
-              <div className="overflow-x-auto rounded-3xl border border-[#F1D8D6] bg-white">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[#FFF1EE] bg-[#FFF8F6] text-[11px] font-bold uppercase tracking-wider text-[#6B4C4E]">
-                    <tr>
-                      <th className="px-4 py-3">Mobile</th>
-                      <th className="px-4 py-3">Guest Name</th>
-                      <th className="px-4 py-3">Visits / Stamp Card</th>
-                      <th className="px-4 py-3">Total Spent</th>
-                      <th className="px-4 py-3">Last Visit</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F9E4E2]">
-                    {customers.length === 0 ? (
+              {/* Customer Loyalty List */}
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#F1D8D6] bg-white p-5">
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                      Customer Loyalty &amp; WhatsApp List
+                    </h2>
+                    <p className="text-xs text-[#6B4C4E]">
+                      10th Masala/Spl. Tea Free reward tracking.
+                    </p>
+                  </div>
+                  <button
+                    onClick={exportCustomersCsv}
+                    className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
+                  >
+                    <Download className="h-4 w-4" />
+                    Export Customers CSV
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto rounded-3xl border border-[#F1D8D6] bg-white">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#FFF1EE] bg-[#FFF8F6] text-[11px] font-bold uppercase tracking-wider text-[#6B4C4E]">
                       <tr>
-                        <td colSpan={5} className="px-4 py-10 text-center text-[#6B4C4E]">
-                          No loyalty numbers captured yet. Customers can enter their phone on{' '}
-                          <code>/kiosk</code>.
-                        </td>
+                        <th className="px-4 py-3">Mobile</th>
+                        <th className="px-4 py-3">Guest Name</th>
+                        <th className="px-4 py-3">Visits / Stamp Card</th>
+                        <th className="px-4 py-3">Redeemed</th>
+                        <th className="px-4 py-3">Total Spent</th>
+                        <th className="px-4 py-3">Last Visit</th>
                       </tr>
-                    ) : (
-                      customers.map((c) => (
-                        <tr key={c.phone} className="hover:bg-[#FFF8F6]/50">
-                          <td className="px-4 py-3 font-mono font-bold text-[#1B1112]">
-                            {c.phone}
-                          </td>
-                          <td className="px-4 py-3 font-semibold text-[#1B1112]">{c.name}</td>
-                          <td className="px-4 py-3">
-                            <span className="rounded-lg bg-[#FFEBD2] px-2.5 py-1 font-mono font-bold text-[#8F2800]">
-                              {c.visits} visits ({c.visits % 10}/10 stamps)
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 font-mono font-bold text-[#C30B12]">
-                            {formatINR(c.totalSpent)}
-                          </td>
-                          <td className="px-4 py-3 text-[#6B4C4E]">
-                            {formatDateTime(c.lastVisitAt)}
+                    </thead>
+                    <tbody className="divide-y divide-[#F9E4E2]">
+                      {customers.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-10 text-center text-[#6B4C4E]">
+                            No loyalty numbers captured yet.
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      ) : (
+                        customers.map((c) => (
+                          <tr key={c.phone} className="hover:bg-[#FFF8F6]/50">
+                            <td className="px-4 py-3 font-mono font-bold text-[#1B1112]">
+                              {c.phone}
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-[#1B1112]">{c.name}</td>
+                            <td className="px-4 py-3">
+                              <span className="rounded-lg bg-[#FFEBD2] px-2.5 py-1 font-mono font-bold text-[#8F2800]">
+                                {c.visits} visits ({c.visits % 10}/10 stamps)
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-mono font-bold">
+                              {c.rewardsRedeemed} free teas
+                            </td>
+                            <td className="px-4 py-3 font-mono font-bold text-[#C30B12]">
+                              {formatINR(c.totalSpent)}
+                            </td>
+                            <td className="px-4 py-3 text-[#6B4C4E]">
+                              {formatDateTime(c.lastVisitAt)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           ) : null}
@@ -1241,7 +1637,7 @@ export default function AdminPage() {
             <div className="mt-6 grid gap-6 lg:grid-cols-12">
               <div className="space-y-5 rounded-3xl border border-[#F1D8D6] bg-white p-6 lg:col-span-7">
                 <h2 className="font-display text-xl font-bold text-[#1B1112]">
-                  Shop, Website &amp; Billing Details
+                  Shop, Website, Billing &amp; Google Reviews
                 </h2>
 
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -1351,11 +1747,36 @@ export default function AdminPage() {
                   </div>
                 </div>
 
+                <div>
+                  <label className="text-xs font-bold text-[#6B4C4E]">
+                    Google Review URL (Prints QR on Bills &amp; /track page)
+                  </label>
+                  <input
+                    type="url"
+                    value={settingsForm.googleReviewUrl}
+                    onChange={(e) =>
+                      setSettingsForm({ ...settingsForm, googleReviewUrl: e.target.value })
+                    }
+                    placeholder="https://g.page/r/..."
+                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-xs outline-none focus:border-[#C30B12]"
+                  />
+                </div>
+
                 {/* Printable Table / Counter QR Poster Generator */}
                 <div className="rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] p-4">
-                  <div className="flex items-center gap-2 text-sm font-bold text-[#1B1112]">
-                    <QrCode className="h-4 w-4 text-[#C30B12]" />
-                    Table / Counter QR Ordering Poster
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-bold text-[#1B1112]">
+                      <QrCode className="h-4 w-4 text-[#C30B12]" />
+                      Table / Counter QR Ordering Poster
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => triggerPrint('qrposter')}
+                      className="flex items-center gap-1 rounded-xl bg-[#C30B12] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#9B080E]"
+                    >
+                      <Printer className="h-3.5 w-3.5 text-[#FAC50F]" />
+                      Print QR Poster
+                    </button>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-4">
                     <div className="flex-1 space-y-2">
@@ -1513,13 +1934,88 @@ export default function AdminPage() {
         </div>
       </PinGate>
 
+      {/* Dedicated Print-Only Output for Z-Report & QR Poster */}
+      <div className="print-only-receipt hidden">
+        {printArtifact === 'zreport' ? (
+          <div className="space-y-2 font-mono text-[11px] leading-relaxed">
+            <div className="text-center">
+              <div className="text-base font-bold">{settings.shopName}</div>
+              <div className="font-bold">SHIFT CLOSING Z-REPORT</div>
+              <div className="text-[10px]">Period: {datePreset.toUpperCase()}</div>
+            </div>
+            <div className="border-t border-dashed border-black pt-2">
+              <div className="flex justify-between">
+                <span>Valid Orders:</span>
+                <span>{analytics.totalOrders}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Cancelled:</span>
+                <span>
+                  {analytics.cancelledCount} ({formatINR(analytics.cancelledValue)})
+                </span>
+              </div>
+              <div className="flex justify-between font-bold">
+                <span>Total Revenue:</span>
+                <span>{formatINR(analytics.totalRevenue)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Discounts:</span>
+                <span>-{formatINR(analytics.totalDiscounts)}</span>
+              </div>
+            </div>
+            <div className="border-t border-dashed border-black pt-2">
+              <div className="flex justify-between">
+                <span>Opening Float:</span>
+                <span>{formatINR(Number(openingFloat) || 0)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Cash Sales:</span>
+                <span>+{formatINR(analytics.cashTotal)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Cash Expenses:</span>
+                <span>-{formatINR(analytics.cashExpenses)}</span>
+              </div>
+              <div className="flex justify-between font-bold">
+                <span>Expected Cash:</span>
+                <span>{formatINR(analytics.expectedCash)}</span>
+              </div>
+              {analytics.cashVariance !== null ? (
+                <div className="flex justify-between font-bold">
+                  <span>Drawer Variance:</span>
+                  <span>{formatINR(analytics.cashVariance)}</span>
+                </div>
+              ) : null}
+            </div>
+            <div className="border-t border-dashed border-black pt-2">
+              <div className="flex justify-between">
+                <span>UPI Collected:</span>
+                <span>{formatINR(analytics.upiTotal)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Card Collected:</span>
+                <span>{formatINR(analytics.cardTotal)}</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center space-y-2 p-4 text-center font-mono">
+            <div className="text-lg font-bold">{settings.shopName}</div>
+            <div className="text-sm font-bold uppercase">{qrPosterLabel || 'COUNTER'}</div>
+            <div className="text-xs">Scan to Order Fresh Chai &amp; Bites</div>
+            {qrPosterUrl ? <QrCodeBox value={qrPosterUrl} size={180} alt="Order QR" /> : null}
+            <div className="text-[10px]">Skip the line — listen for your Token #!</div>
+          </div>
+        )}
+      </div>
+
       {/* Add / Edit Menu Item Modal */}
       {editingItem ? (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-stone-200 pb-3">
               <h3 className="font-display text-xl font-bold text-[#1B1112]">
-                {editingItem.id ? 'Edit Menu Item' : 'Add New Menu Item'}
+                {editingItem.id ? 'Edit Menu Item' : 'Add New Menu Item / Combo'}
               </h3>
               <button
                 onClick={() => setEditingItem(null)}
@@ -1585,7 +2081,7 @@ export default function AdminPage() {
                     <option value="non-veg">Non-Veg</option>
                   </select>
                 </div>
-                <div className="flex items-end pb-2">
+                <div className="flex flex-col justify-end gap-1 pb-1">
                   <label className="flex items-center gap-2 text-xs font-bold text-[#1B1112]">
                     <input
                       type="checkbox"
@@ -1603,8 +2099,63 @@ export default function AdminPage() {
                     />
                     Owner Verified
                   </label>
+                  <label className="flex items-center gap-2 text-xs font-bold text-[#1B1112]">
+                    <input
+                      type="checkbox"
+                      checked={editingItem.isAddon ?? false}
+                      onChange={(e) =>
+                        setEditingItem({ ...editingItem, isAddon: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[#C30B12]"
+                    />
+                    Is Add-on
+                  </label>
                 </div>
               </div>
+
+              <div>
+                <label className="text-xs font-bold text-[#6B4C4E]">
+                  Suggest as Upsell For Sections (comma-separated, e.g. Tea, Coffee)
+                </label>
+                <input
+                  type="text"
+                  value={(editingItem.upsellForSections ?? []).join(', ')}
+                  onChange={(e) =>
+                    setEditingItem({
+                      ...editingItem,
+                      upsellForSections: e.target.value
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  placeholder="Tea, Coffee"
+                  className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs outline-none focus:border-[#C30B12]"
+                />
+              </div>
+
+              {editingItem.isAddon ? (
+                <div>
+                  <label className="text-xs font-bold text-[#6B4C4E]">
+                    Add-on Applies To Sections (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={(editingItem.addonSections ?? []).join(', ')}
+                    onChange={(e) =>
+                      setEditingItem({
+                        ...editingItem,
+                        addonSections: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder="Pizza, Sandwiches - Veg & Toast"
+                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs outline-none focus:border-[#C30B12]"
+                  />
+                </div>
+              ) : null}
 
               <div>
                 <label className="text-xs font-bold text-[#6B4C4E]">Note (Optional)</label>

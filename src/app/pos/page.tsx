@@ -7,6 +7,7 @@ import {
   ChefHat,
   CreditCard,
   Edit3,
+  Gift,
   Minus,
   Plus,
   Printer,
@@ -14,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Tag,
   Trash2,
   Volume2,
   X,
@@ -25,12 +27,15 @@ import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
 import { ThermalReceiptModal } from '@/components/ThermalReceipt';
 import {
   broadcastSync,
+  checkLoyaltyByPhone,
   fetchMenu,
   fetchOrders,
   fetchSettings,
   formatDateTime,
   formatINR,
+  subscribeOrdersStream,
   subscribeSync,
+  validatePromo,
   type PublicShopSettings,
 } from '@/lib/client-api';
 import {
@@ -47,6 +52,7 @@ import type {
   OrderType,
   PaymentMethod,
   PaymentSplit,
+  PosPreset,
 } from '@/lib/types';
 import { playAttentionChime, unlockAudio } from '@/lib/voice';
 
@@ -72,7 +78,10 @@ export default function PosPage() {
   const [splitUpi, setSplitUpi] = useState('0');
   const [splitCard, setSplitCard] = useState('0');
   const [settleError, setSettleError] = useState('');
-  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [receiptState, setReceiptState] = useState<{
+    order: Order;
+    mode: 'bill' | 'kot';
+  } | null>(null);
 
   // Edit Order Items modal
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
@@ -83,29 +92,38 @@ export default function PosPage() {
   const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
   const [cancelReason, setCancelReason] = useState('Guest cancelled');
 
-  // Quick Walk-in Billing state
+  // Quick Walk-in Billing state (full parity with settlement)
   const [posSearch, setPosSearch] = useState('');
   const [posSection, setPosSection] = useState('All');
   const [posCart, setPosCart] = useState<OrderItem[]>([]);
   const [posCustomerName, setPosCustomerName] = useState('');
+  const [posCustomerPhone, setPosCustomerPhone] = useState('');
+  const [posLoyalty, setPosLoyalty] = useState<{
+    found: boolean;
+    visits: number;
+    freeChaiAvailable: boolean;
+    stamps: number;
+  } | null>(null);
+  const [posApplyLoyalty, setPosApplyLoyalty] = useState(false);
+  const [posPromoInput, setPosPromoInput] = useState('');
+  const [posPromo, setPosPromo] = useState<{ code: string; discount: number } | null>(null);
+  const [posPromoMsg, setPosPromoMsg] = useState('');
   const [posOrderType, setPosOrderType] = useState<OrderType>('dine-in');
   const [posDiscount, setPosDiscount] = useState('0');
-  const [posPayMethod, setPosPayMethod] = useState<'unpaid' | 'cash' | 'upi' | 'card'>('cash');
+  const [posPayMethod, setPosPayMethod] = useState<'unpaid' | 'cash' | 'upi' | 'card' | 'split'>('cash');
+  const [posSplitCash, setPosSplitCash] = useState('0');
+  const [posSplitUpi, setPosSplitUpi] = useState('0');
+  const [posSplitCard, setPosSplitCard] = useState('0');
   const [posNote, setPosNote] = useState('');
+  const [posError, setPosError] = useState('');
   const [creatingBill, setCreatingBill] = useState(false);
 
-  const loadOrdersOnly = useCallback(async () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      return;
-    }
-    if (inFlightOrdersRef.current) return;
-    inFlightOrdersRef.current = true;
-    const mySeq = ++pollSeqRef.current;
-    try {
-      const ordersRes = await fetchOrders(150, 'active');
-      if (mySeq !== pollSeqRef.current) return;
-      setOrders(ordersRes);
+  const desiredScope =
+    queueFilter === 'completed' || queueFilter === 'all' ? 'all' : 'active';
 
+  const applyIncomingOrders = useCallback(
+    (ordersRes: Order[]) => {
+      setOrders(ordersRes);
       if (knownPendingIdsRef.current === null) {
         knownPendingIdsRef.current = new Set(ordersRes.map((o) => o.id));
       } else {
@@ -122,13 +140,32 @@ export default function PosPage() {
           playAttentionChime();
         }
       }
-    } catch {
-      // Retry on next cycle
-    } finally {
-      inFlightOrdersRef.current = false;
-      setLoading(false);
-    }
-  }, [kitchenDingEnabled]);
+    },
+    [kitchenDingEnabled]
+  );
+
+  const loadOrdersOnly = useCallback(
+    async (scopeOverride?: 'all' | 'active') => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      if (inFlightOrdersRef.current) return;
+      inFlightOrdersRef.current = true;
+      const mySeq = ++pollSeqRef.current;
+      try {
+        const useScope = scopeOverride ?? desiredScope;
+        const ordersRes = await fetchOrders(250, useScope);
+        if (mySeq !== pollSeqRef.current) return;
+        applyIncomingOrders(ordersRes);
+      } catch {
+        // Retry on next cycle
+      } finally {
+        inFlightOrdersRef.current = false;
+        setLoading(false);
+      }
+    },
+    [applyIncomingOrders, desiredScope]
+  );
 
   const loadAll = useCallback(async () => {
     try {
@@ -145,9 +182,20 @@ export default function PosPage() {
     const initTimer = setTimeout(() => {
       void loadAll();
     }, 0);
+
+    const unsubStream = subscribeOrdersStream((streamed) => {
+      if (desiredScope === 'active') {
+        pollSeqRef.current += 1;
+        applyIncomingOrders(streamed);
+      } else {
+        void loadOrdersOnly('all');
+      }
+    });
+
     const timer = setInterval(() => {
       void loadOrdersOnly();
-    }, 2000);
+    }, 8000);
+
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void loadOrdersOnly();
@@ -163,9 +211,45 @@ export default function PosPage() {
       clearTimeout(initTimer);
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
+      unsubStream();
       unsub();
     };
-  }, [loadAll, loadOrdersOnly]);
+  }, [applyIncomingOrders, desiredScope, loadAll, loadOrdersOnly]);
+
+  // Refetch full today/history when switching to Completed or All tabs
+  useEffect(() => {
+    if (queueFilter === 'completed' || queueFilter === 'all') {
+      const t = setTimeout(() => {
+        void loadOrdersOnly('all');
+      }, 0);
+      return () => clearTimeout(t);
+    }
+  }, [queueFilter, loadOrdersOnly]);
+
+  // Check loyalty when 10 digits entered in Walk-In Bill
+  useEffect(() => {
+    const digits = posCustomerPhone.replace(/\D/g, '');
+    if (digits.length < 10) {
+      const t = setTimeout(() => {
+        setPosLoyalty(null);
+        setPosApplyLoyalty(false);
+      }, 0);
+      return () => clearTimeout(t);
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      void checkLoyaltyByPhone(digits).then((res) => {
+        if (!cancelled) {
+          setPosLoyalty(res);
+          if (!res.freeChaiAvailable) setPosApplyLoyalty(false);
+        }
+      });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [posCustomerPhone]);
 
   async function patchOrder(
     id: string,
@@ -245,7 +329,16 @@ export default function PosPage() {
     () => posCart.reduce((s, item) => s + item.price * item.qty, 0),
     [posCart]
   );
-  const posDiscNum = Math.max(0, Math.min(posSubtotal, Number(posDiscount) || 0));
+  const posLoyaltyDisc = useMemo(() => {
+    if (!posApplyLoyalty || !posLoyalty?.freeChaiAvailable || posCart.length === 0) return 0;
+    const teas = posCart.filter((c) => c.section === 'Tea');
+    if (teas.length > 0) return Math.min(...teas.map((t) => t.price));
+    return Math.min(25, posSubtotal);
+  }, [posApplyLoyalty, posLoyalty, posCart, posSubtotal]);
+
+  const posManualDisc = Math.max(0, Math.min(posSubtotal, Number(posDiscount) || 0));
+  const posPromoDisc = posPromo ? Math.min(posSubtotal, posPromo.discount) : 0;
+  const posDiscNum = Math.min(posSubtotal, posManualDisc + posLoyaltyDisc + posPromoDisc);
   const posTax = Math.round((((posSubtotal - posDiscNum) * settings.gstRate) / 100) * 100) / 100;
   const posTotal = Math.round((posSubtotal - posDiscNum + posTax) * 100) / 100;
 
@@ -273,6 +366,36 @@ export default function PosPage() {
     });
   }
 
+  function applyPosPreset(preset: PosPreset) {
+    setPosCart((prev) => {
+      const next = [...prev];
+      for (const pItem of preset.items) {
+        const matched = menu.find(
+          (m) => m.available && m.name.toLowerCase() === pItem.name.toLowerCase()
+        );
+        if (!matched) continue;
+        const idx = next.findIndex(
+          (i) =>
+            i.menuItemId === matched.id &&
+            i.notes.join('|') === pItem.notes.join('|')
+        );
+        if (idx >= 0) {
+          next[idx] = { ...next[idx], qty: next[idx].qty + pItem.qty };
+        } else {
+          next.push({
+            menuItemId: matched.id,
+            name: matched.name,
+            section: matched.section,
+            price: matched.price,
+            qty: pItem.qty,
+            notes: [...pItem.notes],
+          });
+        }
+      }
+      return next;
+    });
+  }
+
   function togglePosLineNote(idx: number, note: string) {
     setPosCart((prev) =>
       prev.map((line, i) => {
@@ -286,8 +409,38 @@ export default function PosPage() {
     );
   }
 
+  async function applyPosPromoCode() {
+    setPosPromoMsg('');
+    if (!posPromoInput.trim()) {
+      setPosPromo(null);
+      return;
+    }
+    const res = await validatePromo(posPromoInput, posSubtotal);
+    if (res.valid) {
+      setPosPromo({ code: posPromoInput.trim().toUpperCase(), discount: res.discount });
+      setPosPromoMsg(`Applied! -${formatINR(res.discount)}`);
+    } else {
+      setPosPromo(null);
+      setPosPromoMsg(res.reason || 'Invalid code');
+    }
+  }
+
   async function submitPosBill(markReadyImmediately: boolean) {
     if (posCart.length === 0) return;
+    setPosError('');
+
+    let paymentSplit: PaymentSplit | undefined;
+    if (posPayMethod === 'split') {
+      const cash = Math.max(0, Number(posSplitCash) || 0);
+      const upi = Math.max(0, Number(posSplitUpi) || 0);
+      const card = Math.max(0, Number(posSplitCard) || 0);
+      if (Math.abs(cash + upi + card - posTotal) > 0.5) {
+        setPosError(`Split total must equal ${formatINR(posTotal)}`);
+        return;
+      }
+      paymentSplit = { cash, upi, card };
+    }
+
     setCreatingBill(true);
     try {
       const isPaid = posPayMethod !== 'unpaid';
@@ -296,23 +449,40 @@ export default function PosPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerName: posCustomerName.trim() || 'Walk-in Guest',
+          customerPhone: posCustomerPhone.trim() || undefined,
           orderType: posOrderType,
           source: 'pos',
           items: posCart,
           orderNote: posNote.trim(),
-          discount: posDiscNum,
+          discount: posManualDisc,
+          promoCode: posPromo?.code,
+          applyLoyaltyReward: posApplyLoyalty,
           paymentStatus: isPaid ? 'paid' : 'unpaid',
           paymentMethod: isPaid ? posPayMethod : null,
+          paymentSplit,
           status: markReadyImmediately ? 'completed' : 'pending',
         }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        const d = (await res.json()) as { error?: string };
+        setPosError(d.error || 'Could not create bill');
+        return;
+      }
       const data = (await res.json()) as { order: Order };
       setPosCart([]);
       setPosCustomerName('');
+      setPosCustomerPhone('');
+      setPosLoyalty(null);
+      setPosApplyLoyalty(false);
+      setPosPromoInput('');
+      setPosPromo(null);
+      setPosPromoMsg('');
       setPosDiscount('0');
       setPosNote('');
-      setReceiptOrder(data.order);
+      setReceiptState({
+        order: data.order,
+        mode: markReadyImmediately ? 'bill' : 'kot',
+      });
       broadcastSync('orders');
       void loadAll();
     } finally {
@@ -356,7 +526,7 @@ export default function PosPage() {
     });
     setSettlingOrder(null);
     if (updated) {
-      setReceiptOrder(updated);
+      setReceiptState({ order: updated, mode: 'bill' });
     }
   }
 
@@ -392,8 +562,25 @@ export default function PosPage() {
         })
       : '';
 
+  const posUpiAmount =
+    posPayMethod === 'upi'
+      ? posTotal
+      : posPayMethod === 'split'
+      ? Math.max(0, Number(posSplitUpi) || 0)
+      : 0;
+
+  const posUpiUri =
+    settings.upiId && posUpiAmount > 0
+      ? buildUpiUri({
+          upiId: settings.upiId,
+          shopName: settings.shopName,
+          amount: posUpiAmount,
+          orderId: 'WALK-IN',
+        })
+      : '';
+
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="min-h-screen bg-[#FFF8F6]">
       <AppNav shopName={settings.shopName} />
 
       <PinGate title="Billing & Kitchen POS" requirePin={settings.requirePin}>
@@ -408,8 +595,8 @@ export default function PosPage() {
                 </h1>
               </div>
               <p className="mt-0.5 text-xs text-[#6B4C4E]">
-                Live active orders sync automatically &bull; Click <strong>Notify Ready</strong> to
-                trigger voice call on counter tablet.
+                Real-time SSE + sync &bull; Click <strong>Notify Ready</strong> to trigger counter
+                voice call or print KOT slips.
               </p>
             </div>
 
@@ -465,7 +652,6 @@ export default function PosPage() {
 
           {activeTab === 'queue' ? (
             <div className="mt-6">
-              {/* Queue + Station Filters */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-2">
                   {(
@@ -473,7 +659,7 @@ export default function PosPage() {
                       ['active', `Kitchen Active (${counts.active})`],
                       ['ready', `Ready / Voice Called (${counts.ready})`],
                       ['completed', `Completed (${counts.completed})`],
-                      ['all', `All Active View (${orders.length})`],
+                      ['all', `All Orders (${orders.length})`],
                     ] as const
                   ).map(([key, label]) => (
                     <button
@@ -490,7 +676,6 @@ export default function PosPage() {
                   ))}
                 </div>
 
-                {/* Station Split */}
                 <div className="flex items-center gap-1 rounded-2xl border border-[#F1D8D6] bg-white p-1">
                   {(
                     [
@@ -584,17 +769,19 @@ export default function PosPage() {
                             <div className="font-mono text-base font-bold text-[#C30B12]">
                               {formatINR(order.total)}
                             </div>
-                            <span
-                              className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                order.paymentStatus === 'paid'
-                                  ? 'bg-emerald-50 text-emerald-800'
-                                  : 'bg-rose-50 text-rose-700'
-                              }`}
-                            >
-                              {order.paymentStatus === 'paid'
-                                ? `Paid (${order.paymentMethod || 'cash'})`
-                                : 'Unpaid'}
-                            </span>
+                            {order.paymentStatus === 'paid' ? (
+                              <span className="inline-block rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                                Paid ({order.paymentMethod || 'cash'})
+                              </span>
+                            ) : order.upiClaimed ? (
+                              <span className="inline-block rounded-md bg-[#FFEBD2] px-2 py-0.5 text-[10px] font-bold uppercase text-[#8F2800]">
+                                UPI Claimed — Verify
+                              </span>
+                            ) : (
+                              <span className="inline-block rounded-md bg-rose-50 px-2 py-0.5 text-[10px] font-bold uppercase text-rose-700">
+                                Unpaid
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -690,7 +877,7 @@ export default function PosPage() {
                           ) : null}
                         </div>
 
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-1.5">
                           {order.paymentStatus !== 'paid' && order.status !== 'cancelled' ? (
                             <button
                               onClick={() => {
@@ -709,13 +896,21 @@ export default function PosPage() {
                             </button>
                           ) : (
                             <button
-                              onClick={() => setReceiptOrder(order)}
+                              onClick={() => setReceiptState({ order, mode: 'bill' })}
                               className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#ECCACA] bg-white px-3 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF8F6]"
                             >
                               <Printer className="h-3.5 w-3.5" />
-                              Print Bill
+                              Bill
                             </button>
                           )}
+
+                          <button
+                            onClick={() => setReceiptState({ order, mode: 'kot' })}
+                            className="flex items-center justify-center gap-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF1EE]"
+                            title="Print Kitchen KOT Slip"
+                          >
+                            KOT
+                          </button>
 
                           {(order.status === 'pending' || order.status === 'preparing') &&
                           order.paymentStatus !== 'paid' ? (
@@ -725,7 +920,7 @@ export default function PosPage() {
                                 setEditItems(order.items.map((i) => ({ ...i })));
                                 setEditItemSearch('');
                               }}
-                              className="flex items-center justify-center gap-1 rounded-xl border border-[#ECCACA] bg-white px-2.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF8F6]"
+                              className="flex items-center justify-center rounded-xl border border-[#ECCACA] bg-white px-2.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF8F6]"
                               title="Edit Items / Qty"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
@@ -748,7 +943,7 @@ export default function PosPage() {
                                 setCancellingOrder(order);
                                 setCancelReason('Guest cancelled');
                               }}
-                              className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                              className="rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
                             >
                               Cancel
                             </button>
@@ -761,9 +956,30 @@ export default function PosPage() {
               )}
             </div>
           ) : (
-            /* QUICK WALK-IN BILLING TAB */
+            /* QUICK WALK-IN BILLING TAB (Full Parity with Settlement + Presets) */
             <div className="mt-6 grid gap-6 lg:grid-cols-12">
               <div className="lg:col-span-7">
+                {/* 1-Tap Regular Combo Presets */}
+                {settings.posPresets && settings.posPresets.length > 0 ? (
+                  <div className="mb-3 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3">
+                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#8F2800]">
+                      1-Tap Regulars &amp; Combos
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {settings.posPresets.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => applyPosPreset(p)}
+                          className="rounded-xl border border-[#F7941D]/50 bg-white px-3 py-1.5 text-xs font-bold text-[#1B1112] hover:bg-[#FFEBD2]"
+                        >
+                          + {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="flex flex-col gap-3 sm:flex-row">
                   <div className="relative flex-1">
                     <Search className="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#916E71]" />
@@ -789,7 +1005,7 @@ export default function PosPage() {
                   </select>
                 </div>
 
-                <div className="mt-4 grid max-h-[65vh] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                <div className="mt-4 grid max-h-[60vh] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
                   {filteredPosMenu.map((item) => (
                     <button
                       key={item.id}
@@ -827,26 +1043,60 @@ export default function PosPage() {
                       placeholder="Guest Name (optional)"
                       className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-medium outline-none focus:border-[#C30B12]"
                     />
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      value={posCustomerPhone}
+                      onChange={(e) => setPosCustomerPhone(e.target.value)}
+                      placeholder="Mobile (Loyalty)"
+                      className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-medium outline-none focus:border-[#C30B12]"
+                    />
+                  </div>
+
+                  {posLoyalty?.found ? (
+                    <div className="mt-2 rounded-xl border border-[#F7941D]/50 bg-[#FFF7E8] px-3 py-1.5 text-[11px]">
+                      {posLoyalty.freeChaiAvailable ? (
+                        <label className="flex cursor-pointer items-center justify-between font-bold text-[#8F2800]">
+                          <span className="flex items-center gap-1">
+                            <Gift className="h-3.5 w-3.5 text-[#C30B12]" />
+                            Free Chai Reward Available!
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={posApplyLoyalty}
+                            onChange={(e) => setPosApplyLoyalty(e.target.checked)}
+                            className="h-4 w-4 accent-[#C30B12]"
+                          />
+                        </label>
+                      ) : (
+                        <span className="font-semibold text-[#6B2D00]">
+                          Loyalty: {posLoyalty.stamps}/10 stamps
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
+
+                  <div className="mt-2">
                     <select
                       value={posOrderType}
                       onChange={(e) => setPosOrderType(e.target.value as OrderType)}
-                      className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-semibold outline-none"
+                      className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-semibold outline-none"
                     >
                       <option value="dine-in">Dine-In</option>
                       <option value="takeaway">Parcel / Takeaway</option>
                     </select>
                   </div>
 
-                  <div className="mt-4 max-h-64 space-y-2.5 overflow-y-auto pr-1">
+                  <div className="mt-3 max-h-52 space-y-2 overflow-y-auto pr-1">
                     {posCart.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-[#ECCACA] p-6 text-center text-xs text-[#7D5B5E]">
-                        Tap items on the left to add them to this counter bill.
+                      <div className="rounded-2xl border border-dashed border-[#ECCACA] p-5 text-center text-xs text-[#7D5B5E]">
+                        Tap items or a 1-tap combo to start this walk-in bill.
                       </div>
                     ) : (
                       posCart.map((line, idx) => (
                         <div
                           key={`${line.menuItemId}-${idx}`}
-                          className="rounded-2xl border border-[#FFF1EE] bg-[#FFF8F6] p-3"
+                          className="rounded-2xl border border-[#FFF1EE] bg-[#FFF8F6] p-2.5"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-bold text-[#1B1112]">{line.name}</span>
@@ -887,7 +1137,7 @@ export default function PosPage() {
                             </div>
                           </div>
 
-                          <div className="mt-2 flex flex-wrap gap-1">
+                          <div className="mt-1.5 flex flex-wrap gap-1">
                             {getQuickNoteChips(line.section)
                               .slice(0, 4)
                               .map((chip) => {
@@ -913,10 +1163,36 @@ export default function PosPage() {
                     )}
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-2">
+                  {/* Promo + Discount + Payment */}
+                  <div className="mt-3 flex gap-1.5">
+                    <div className="relative flex-1">
+                      <Tag className="absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#916E71]" />
+                      <input
+                        type="text"
+                        value={posPromoInput}
+                        onChange={(e) => setPosPromoInput(e.target.value)}
+                        placeholder="Promo code"
+                        className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] py-1.5 pr-2 pl-8 text-xs font-semibold uppercase outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void applyPosPromoCode()}
+                      className="rounded-xl border border-[#C30B12] px-3 py-1.5 text-xs font-bold text-[#C30B12]"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                  {posPromoMsg ? (
+                    <div className="mt-1 text-[11px] font-semibold text-[#8F2800]">
+                      {posPromoMsg}
+                    </div>
+                  ) : null}
+
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
                     <div>
                       <label className="text-[10px] font-bold uppercase text-[#6B4C4E]">
-                        Discount (₹)
+                        Manual Discount (₹)
                       </label>
                       <input
                         type="number"
@@ -932,18 +1208,59 @@ export default function PosPage() {
                       </label>
                       <select
                         value={posPayMethod}
-                        onChange={(e) =>
-                          setPosPayMethod(e.target.value as 'unpaid' | 'cash' | 'upi' | 'card')
-                        }
+                        onChange={(e) => {
+                          const next = e.target.value as
+                            | 'unpaid'
+                            | 'cash'
+                            | 'upi'
+                            | 'card'
+                            | 'split';
+                          setPosPayMethod(next);
+                          if (next === 'split') {
+                            setPosSplitCash(String(posTotal));
+                            setPosSplitUpi('0');
+                            setPosSplitCard('0');
+                          }
+                        }}
                         className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-bold outline-none"
                       >
                         <option value="cash">Paid • Cash</option>
                         <option value="upi">Paid • UPI</option>
                         <option value="card">Paid • Card</option>
+                        <option value="split">Paid • Split</option>
                         <option value="unpaid">Unpaid (Pay Later)</option>
                       </select>
                     </div>
                   </div>
+
+                  {posPayMethod === 'split' ? (
+                    <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl border border-[#F1D8D6] bg-[#FFF8F6] p-2">
+                      <input
+                        type="number"
+                        min={0}
+                        value={posSplitCash}
+                        onChange={(e) => setPosSplitCash(e.target.value)}
+                        placeholder="Cash"
+                        className="rounded-lg border border-[#ECCACA] bg-white px-2 py-1 font-mono text-xs"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        value={posSplitUpi}
+                        onChange={(e) => setPosSplitUpi(e.target.value)}
+                        placeholder="UPI"
+                        className="rounded-lg border border-[#ECCACA] bg-white px-2 py-1 font-mono text-xs"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        value={posSplitCard}
+                        onChange={(e) => setPosSplitCard(e.target.value)}
+                        placeholder="Card"
+                        className="rounded-lg border border-[#ECCACA] bg-white px-2 py-1 font-mono text-xs"
+                      />
+                    </div>
+                  ) : null}
 
                   <input
                     type="text"
@@ -953,14 +1270,14 @@ export default function PosPage() {
                     className="mt-2.5 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs outline-none"
                   />
 
-                  <div className="mt-4 space-y-1 border-t border-[#FFF1EE] pt-3 text-xs">
+                  <div className="mt-3 space-y-1 border-t border-[#FFF1EE] pt-3 text-xs">
                     <div className="flex justify-between text-[#6B4C4E]">
                       <span>Subtotal</span>
                       <span className="font-mono font-semibold">{formatINR(posSubtotal)}</span>
                     </div>
                     {posDiscNum > 0 ? (
                       <div className="flex justify-between text-emerald-700">
-                        <span>Discount</span>
+                        <span>Total Discount</span>
                         <span className="font-mono font-semibold">-{formatINR(posDiscNum)}</span>
                       </div>
                     ) : null}
@@ -972,18 +1289,33 @@ export default function PosPage() {
                     ) : null}
                     <div className="flex justify-between text-base font-bold text-[#1B1112]">
                       <span>Grand Total</span>
-                      <span className="font-mono">{formatINR(posTotal)}</span>
+                      <span className="font-mono text-[#C30B12]">{formatINR(posTotal)}</span>
                     </div>
                   </div>
 
-                  <div className="mt-4 grid grid-cols-2 gap-2">
+                  {posUpiUri && posCart.length > 0 ? (
+                    <div className="mt-3 flex items-center justify-between rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] p-2.5">
+                      <div className="text-[11px] font-bold text-[#C30B12]">
+                        Live UPI QR ({formatINR(posUpiAmount)})
+                      </div>
+                      <QrCodeBox value={posUpiUri} size={74} alt="Walk-in UPI QR" />
+                    </div>
+                  ) : null}
+
+                  {posError ? (
+                    <div className="mt-2 rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700">
+                      {posError}
+                    </div>
+                  ) : null}
+
+                  <div className="mt-3 grid grid-cols-2 gap-2">
                     <button
                       onClick={() => void submitPosBill(false)}
                       disabled={posCart.length === 0 || creatingBill}
                       className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#C30B12] bg-white py-3 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE] disabled:opacity-40"
                     >
                       <Sparkles className="h-4 w-4" />
-                      Send to Kitchen
+                      Send &amp; Print KOT
                     </button>
                     <button
                       onClick={() => void submitPosBill(true)}
@@ -1324,11 +1656,12 @@ export default function PosPage() {
         </div>
       ) : null}
 
-      {receiptOrder ? (
+      {receiptState ? (
         <ThermalReceiptModal
-          order={receiptOrder}
+          order={receiptState.order}
           settings={settings}
-          onClose={() => setReceiptOrder(null)}
+          initialMode={receiptState.mode}
+          onClose={() => setReceiptState(null)}
         />
       ) : null}
     </div>

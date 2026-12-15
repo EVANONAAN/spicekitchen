@@ -8,11 +8,13 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import Link from 'next/link';
 import {
   BellRing,
   CheckCircle2,
   Clock,
   Coffee,
+  Gift,
   Lock,
   Minus,
   Phone,
@@ -20,6 +22,7 @@ import {
   Search,
   ShoppingBag,
   Sparkles,
+  Tag,
   Trash2,
   Unlock,
   Volume2,
@@ -31,12 +34,15 @@ import { DietaryDot } from '@/components/DietaryDot';
 import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
 import {
   broadcastSync,
+  checkLoyaltyByPhone,
   fetchMenu,
   fetchOrders,
   fetchSettings,
   formatDateTime,
   formatINR,
+  subscribeOrdersStream,
   subscribeSync,
+  validatePromo,
   type PublicShopSettings,
 } from '@/lib/client-api';
 import { DEFAULT_SETTINGS, getQuickNoteChips, SECTION_ORDER } from '@/lib/menu-seed';
@@ -103,11 +109,27 @@ export default function KioskPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [loyaltyStatus, setLoyaltyStatus] = useState<{
+    found: boolean;
+    visits: number;
+    freeChaiAvailable: boolean;
+    stamps: number;
+  } | null>(null);
+  const [applyLoyaltyReward, setApplyLoyaltyReward] = useState(false);
+
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    discount: number;
+  } | null>(null);
+  const [promoMsg, setPromoMsg] = useState('');
+
   const [orderType, setOrderType] = useState<OrderType>('dine-in');
   const [orderNote, setOrderNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [placedLoyalty, setPlacedLoyalty] = useState<CustomerLoyalty | null>(null);
+  const [claimingUpi, setClaimingUpi] = useState(false);
   const [confirmCountdown, setConfirmCountdown] = useState(10);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -144,16 +166,8 @@ export default function KioskPage() {
     ]
   );
 
-  const loadOrders = useCallback(async () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      return;
-    }
-    if (inFlightPollRef.current) return;
-    inFlightPollRef.current = true;
-    const mySeq = ++pollSeqRef.current;
-    try {
-      const latest = await fetchOrders(120, 'active');
-      if (mySeq !== pollSeqRef.current) return;
+  const applyLatestOrders = useCallback(
+    (latest: Order[]) => {
       setOrders(latest);
 
       if (announcedMapRef.current === null) {
@@ -177,12 +191,27 @@ export default function KioskPage() {
           }
         }
       }
+    },
+    [triggerReadyAlert]
+  );
+
+  const loadOrders = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
+    if (inFlightPollRef.current) return;
+    inFlightPollRef.current = true;
+    const mySeq = ++pollSeqRef.current;
+    try {
+      const latest = await fetchOrders(120, 'active');
+      if (mySeq !== pollSeqRef.current) return;
+      applyLatestOrders(latest);
     } catch {
       // Silent retry on next poll
     } finally {
       inFlightPollRef.current = false;
     }
-  }, [triggerReadyAlert]);
+  }, [applyLatestOrders]);
 
   const loadStaticData = useCallback(async () => {
     try {
@@ -202,9 +231,15 @@ export default function KioskPage() {
       void loadOrders();
     }, 0);
 
+    // Real-time SSE stream + gentle 8s safety poll fallback
+    const unsubscribeStream = subscribeOrdersStream((streamed) => {
+      pollSeqRef.current += 1;
+      applyLatestOrders(streamed);
+    });
+
     const interval = setInterval(() => {
       void loadOrders();
-    }, 2000);
+    }, 8000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -222,12 +257,38 @@ export default function KioskPage() {
       clearTimeout(initTimer);
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribeStream();
       unsubscribe();
       if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
       if (holdIntervalRef.current) clearInterval(holdIntervalRef.current);
       void wakeLockRef.current?.release().catch(() => {});
     };
-  }, [loadOrders, loadStaticData]);
+  }, [applyLatestOrders, loadOrders, loadStaticData]);
+
+  // Check loyalty eligibility when 10 digits entered
+  useEffect(() => {
+    const digits = customerPhone.replace(/\D/g, '');
+    if (digits.length < 10) {
+      const t = setTimeout(() => {
+        setLoyaltyStatus(null);
+        setApplyLoyaltyReward(false);
+      }, 0);
+      return () => clearTimeout(t);
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      void checkLoyaltyByPhone(digits).then((res) => {
+        if (!cancelled) {
+          setLoyaltyStatus(res);
+          if (!res.freeChaiAvailable) setApplyLoyaltyReward(false);
+        }
+      });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [customerPhone]);
 
   // Wake Lock management when Tablet Lock Mode is active
   useEffect(() => {
@@ -246,7 +307,7 @@ export default function KioskPage() {
             await lock.release();
           }
         } catch {
-          // Wake Lock optional on unsupported browsers
+          // Optional
         }
       } else if (!kioskLocked && wakeLockRef.current) {
         await wakeLockRef.current.release().catch(() => {});
@@ -259,23 +320,29 @@ export default function KioskPage() {
     };
   }, [kioskLocked]);
 
+  const resetForNextCustomer = useCallback(() => {
+    setPlacedOrder(null);
+    setPlacedLoyalty(null);
+    setActiveSection('All');
+    setDietaryFilter('all');
+    setOrderType('dine-in');
+    setSearch('');
+  }, []);
+
   // 10-second auto-reset countdown on Order Confirmation Modal
   useEffect(() => {
     if (!placedOrder) return;
     const t = setInterval(() => {
       setConfirmCountdown((prev) => {
         if (prev <= 1) {
-          setPlacedOrder(null);
-          setPlacedLoyalty(null);
-          setActiveSection('All');
-          setSearch('');
+          resetForNextCustomer();
           return 10;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [placedOrder]);
+  }, [placedOrder, resetForNextCustomer]);
 
   function startHoldUnlock() {
     if (holdIntervalRef.current) clearInterval(holdIntervalRef.current);
@@ -310,6 +377,11 @@ export default function KioskPage() {
     return ordered;
   }, [menu]);
 
+  const quickTopItems = useMemo(
+    () => menu.filter((m) => m.featured && m.available && !m.isAddon).slice(0, 6),
+    [menu]
+  );
+
   const addons = useMemo(() => menu.filter((m) => m.isAddon && m.available), [menu]);
 
   const filteredMenu = useMemo(() => {
@@ -337,34 +409,38 @@ export default function KioskPage() {
 
   const estimatedWaitMins = Math.max(3, activeKitchenCount * 2 + 2);
 
+  // Admin-driven dynamic upsells based on sections in cart
   const upsellItems = useMemo(() => {
-    const hasBeverage = cart.some(
-      (c) => c.section === 'Tea' || c.section === 'Coffee'
-    );
-    if (!hasBeverage) return [];
+    const cartSections = new Set(cart.map((c) => c.section));
     const cartIds = new Set(cart.map((c) => c.menuItemId));
+    if (cartSections.size === 0) return [];
     return menu
       .filter(
         (m) =>
           m.available &&
           !cartIds.has(m.id) &&
-          ['Vada Pav', 'Classic Bread Omelette', 'Peri Peri Fries'].includes(m.name)
+          Array.isArray(m.upsellForSections) &&
+          m.upsellForSections.some((sec) => cartSections.has(sec))
       )
-      .slice(0, 3);
+      .slice(0, 4);
   }, [cart, menu]);
 
   const cartSubtotal = useMemo(
     () => cart.reduce((sum, line) => sum + line.price * line.qty, 0),
     [cart]
   );
-  const cartTax = useMemo(
-    () => Math.round(((cartSubtotal * settings.gstRate) / 100) * 100) / 100,
-    [cartSubtotal, settings.gstRate]
-  );
-  const cartTotal = useMemo(
-    () => Math.round((cartSubtotal + cartTax) * 100) / 100,
-    [cartSubtotal, cartTax]
-  );
+  const loyaltyDiscountEst = useMemo(() => {
+    if (!applyLoyaltyReward || !loyaltyStatus?.freeChaiAvailable || cart.length === 0) return 0;
+    const teas = cart.filter((c) => c.section === 'Tea');
+    if (teas.length > 0) return Math.min(...teas.map((t) => t.price));
+    return Math.min(25, cartSubtotal);
+  }, [applyLoyaltyReward, loyaltyStatus, cart, cartSubtotal]);
+
+  const promoDiscount = appliedPromo ? Math.min(cartSubtotal, appliedPromo.discount) : 0;
+  const effectiveDiscount = Math.min(cartSubtotal, loyaltyDiscountEst + promoDiscount);
+  const taxableAmount = Math.max(0, cartSubtotal - effectiveDiscount);
+  const cartTax = Math.round(((taxableAmount * settings.gstRate) / 100) * 100) / 100;
+  const cartTotal = Math.round((taxableAmount + cartTax) * 100) / 100;
 
   function openCustomizeModal(item: MenuItem) {
     if (!item.available) return;
@@ -384,17 +460,9 @@ export default function KioskPage() {
   }
 
   function relevantAddonsForItem(item: MenuItem): MenuItem[] {
-    if (
-      item.section.toLowerCase().includes('sandwich') ||
-      item.section === 'Pizza' ||
-      item.section.includes('Burger')
-    ) {
-      return addons.filter((a) => a.name.toLowerCase().includes('cheese'));
-    }
-    if (item.section === 'Momos & Wraps') {
-      return addons.filter((a) => a.name.toLowerCase().includes('momo'));
-    }
-    return [];
+    return addons.filter(
+      (a) => Array.isArray(a.addonSections) && a.addonSections.includes(item.section)
+    );
   }
 
   function confirmAddToCart() {
@@ -486,6 +554,25 @@ export default function KioskPage() {
     );
   }
 
+  async function applyPromoCode() {
+    setPromoMsg('');
+    if (!promoInput.trim()) {
+      setAppliedPromo(null);
+      return;
+    }
+    const res = await validatePromo(promoInput, cartSubtotal);
+    if (res.valid) {
+      setAppliedPromo({
+        code: promoInput.trim().toUpperCase(),
+        discount: res.discount,
+      });
+      setPromoMsg(`Applied! Saved ${formatINR(res.discount)}`);
+    } else {
+      setAppliedPromo(null);
+      setPromoMsg(res.reason || 'Invalid promo code');
+    }
+  }
+
   async function submitOrder() {
     if (cart.length === 0) return;
     unlockAudio();
@@ -503,6 +590,8 @@ export default function KioskPage() {
           tableLabel: tableLabel || undefined,
           orderType,
           source: 'kiosk',
+          promoCode: appliedPromo?.code,
+          applyLoyaltyReward,
           orderNote: orderNote.trim(),
           items: cart.map((item) => ({
             menuItemId: item.menuItemId,
@@ -531,6 +620,11 @@ export default function KioskPage() {
       setCart([]);
       setCustomerName('');
       setCustomerPhone('');
+      setLoyaltyStatus(null);
+      setApplyLoyaltyReward(false);
+      setPromoInput('');
+      setAppliedPromo(null);
+      setPromoMsg('');
       setOrderNote('');
       broadcastSync('orders');
       void loadOrders();
@@ -538,6 +632,23 @@ export default function KioskPage() {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to submit order');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function claimUpiOnKiosk() {
+    if (!placedOrder) return;
+    setClaimingUpi(true);
+    try {
+      const res = await fetch(`/api/track/${encodeURIComponent(placedOrder.id)}`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { order: Order };
+        setPlacedOrder(data.order);
+        broadcastSync('orders');
+      }
+    } finally {
+      setClaimingUpi(false);
     }
   }
 
@@ -552,7 +663,7 @@ export default function KioskPage() {
       : '';
 
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="min-h-screen bg-[#FFF8F6]">
       {!kioskLocked ? <AppNav shopName={settings.shopName} /> : null}
 
       {/* Kiosk Top Bar */}
@@ -659,6 +770,30 @@ export default function KioskPage() {
       <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
         {/* Menu Area */}
         <div className="lg:col-span-8">
+          {/* Quick Order 1-Tap Favorites Strip */}
+          {quickTopItems.length > 0 && !search.trim() && activeSection === 'All' ? (
+            <div className="mb-4 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3.5">
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#8F2800]">
+                <Sparkles className="h-3.5 w-3.5 text-[#C30B12]" />
+                Quick Order (1-Tap Counter Favorites)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {quickTopItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => quickAdd(item)}
+                    className="flex items-center gap-2 rounded-xl border border-[#F7941D]/50 bg-white px-3 py-2 text-xs font-bold text-[#1B1112] shadow-2xs transition hover:border-[#C30B12] hover:bg-[#FFF1EE]"
+                  >
+                    <DietaryDot dietary={item.dietary} />
+                    <span>{item.name}</span>
+                    <span className="font-mono text-[#C30B12]">+{formatINR(item.price)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="relative flex-1">
               <Search className="absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#916E71]" />
@@ -820,14 +955,38 @@ export default function KioskPage() {
                   inputMode="numeric"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="Mobile (Optional • Earn 10th Chai Free)"
+                  placeholder="Mobile (Optional • 10th Chai Free)"
                   className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] py-2 pr-3.5 pl-9 text-xs font-medium text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
                 />
               </div>
+
+              {loyaltyStatus?.found ? (
+                <div className="rounded-xl border border-[#F7941D]/50 bg-[#FFF7E8] px-3 py-2 text-[11px]">
+                  {loyaltyStatus.freeChaiAvailable ? (
+                    <label className="flex cursor-pointer items-center justify-between gap-2 font-bold text-[#8F2800]">
+                      <span className="flex items-center gap-1.5">
+                        <Gift className="h-4 w-4 text-[#C30B12]" />
+                        Free Tea Reward Unlocked!
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={applyLoyaltyReward}
+                        onChange={(e) => setApplyLoyaltyReward(e.target.checked)}
+                        className="h-4 w-4 accent-[#C30B12]"
+                      />
+                    </label>
+                  ) : (
+                    <div className="font-semibold text-[#6B2D00]">
+                      Loyalty: {loyaltyStatus.stamps}/10 stamps ({10 - loyaltyStatus.stamps} more for
+                      a free tea)
+                    </div>
+                  )}
+                </div>
+              ) : null}
             </div>
 
             {/* Cart Lines */}
-            <div className="mt-4 max-h-64 space-y-2.5 overflow-y-auto pr-1">
+            <div className="mt-4 max-h-56 space-y-2.5 overflow-y-auto pr-1">
               {cart.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#ECCACA] bg-[#FFF8F6]/60 p-6 text-center text-xs text-[#7D5B5E]">
                   Tap any Tea, Chaat, or Snack to add it to your counter order.
@@ -899,11 +1058,11 @@ export default function KioskPage() {
               )}
             </div>
 
-            {/* Smart Cart Upsells */}
+            {/* Dynamic Admin-Configured Upsells */}
             {upsellItems.length > 0 ? (
               <div className="mt-3 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#8F2800]">
-                  Pair with your Chai / Coffee
+                  Pair With Your Order
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {upsellItems.map((u) => (
@@ -921,7 +1080,36 @@ export default function KioskPage() {
             ) : null}
 
             {cart.length > 0 ? (
-              <div className="mt-3">
+              <div className="mt-3 space-y-2">
+                <div className="flex gap-1.5">
+                  <div className="relative flex-1">
+                    <Tag className="absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#916E71]" />
+                    <input
+                      type="text"
+                      value={promoInput}
+                      onChange={(e) => setPromoInput(e.target.value)}
+                      placeholder="Promo code (e.g. CHAI10)"
+                      className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] py-2 pr-3 pl-8 text-xs font-semibold uppercase outline-none focus:border-[#C30B12]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void applyPromoCode()}
+                    className="rounded-xl border border-[#C30B12] bg-white px-3 py-2 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE]"
+                  >
+                    Apply
+                  </button>
+                </div>
+                {promoMsg ? (
+                  <div
+                    className={`text-[11px] font-semibold ${
+                      appliedPromo ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {promoMsg}
+                  </div>
+                ) : null}
+
                 <input
                   type="text"
                   value={orderNote}
@@ -937,6 +1125,12 @@ export default function KioskPage() {
                 <span>Subtotal</span>
                 <span className="font-mono font-semibold">{formatINR(cartSubtotal)}</span>
               </div>
+              {effectiveDiscount > 0 ? (
+                <div className="flex justify-between text-emerald-700">
+                  <span>Savings (Promo / Loyalty)</span>
+                  <span className="font-mono font-semibold">-{formatINR(effectiveDiscount)}</span>
+                </div>
+              ) : null}
               {settings.gstRate > 0 ? (
                 <div className="flex justify-between text-[#6B4C4E]">
                   <span>GST ({settings.gstRate}%)</span>
@@ -1006,7 +1200,7 @@ export default function KioskPage() {
                   </button>
                   <span className="w-6 text-center font-mono text-base font-bold">{modalQty}</span>
                   <button
-                    onClick={() => setModalQty((q) => q + 1)}
+                    onClick={() => setModalQty((q) => Math.min(50, q + 1))}
                     className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#ECCACA] bg-white text-[#1B1112]"
                   >
                     <Plus className="h-4 w-4" />
@@ -1110,7 +1304,7 @@ export default function KioskPage() {
         </div>
       ) : null}
 
-      {/* Order Placed Confirmation Modal with UPI QR + 10s Auto-Reset */}
+      {/* Order Placed Confirmation Modal with UPI QR + Claim Ping + Phone Tracker + 10s Auto-Reset */}
       {placedOrder ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
           <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 text-center shadow-2xl">
@@ -1129,10 +1323,11 @@ export default function KioskPage() {
 
             {placedLoyalty ? (
               <div className="mt-3 rounded-xl border border-[#F7941D]/50 bg-[#FFF7E8] px-3 py-2 text-xs font-bold text-[#8F2800]">
-                Loyalty Visit #{placedLoyalty.visits} recorded!{' '}
-                {placedLoyalty.visits % 10 === 0
-                  ? 'You unlocked a FREE Masala Tea reward!'
-                  : `${10 - (placedLoyalty.visits % 10)} more visits for a free tea!`}
+                {placedOrder.loyaltyRewardApplied
+                  ? 'Free 10th-Chai Reward Applied!'
+                  : `Loyalty Visit #${placedLoyalty.visits} recorded! ${
+                      10 - (placedLoyalty.visits % 10)
+                    } more for a free chai!`}
               </div>
             ) : null}
 
@@ -1156,33 +1351,48 @@ export default function KioskPage() {
               </ul>
             </div>
 
-            {placedUpiUri ? (
+            {placedUpiUri && placedOrder.paymentStatus !== 'paid' ? (
               <div className="mt-3 flex flex-col items-center rounded-2xl border border-[#F1D8D6] bg-white p-3">
                 <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#C30B12]">
                   Pay via UPI ({formatINR(placedOrder.total)})
                 </div>
-                <QrCodeBox value={placedUpiUri} size={130} alt="Scan to pay via UPI" />
+                <QrCodeBox value={placedUpiUri} size={126} alt="Scan to pay via UPI" />
                 <div className="mt-1 font-mono text-[10px] text-[#6B4C4E]">
                   {settings.upiId}
                 </div>
+                {placedOrder.upiClaimed ? (
+                  <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800">
+                    UPI Payment Claimed — Counter will verify
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void claimUpiOnKiosk()}
+                    disabled={claimingUpi}
+                    className="mt-2 rounded-xl border border-[#C30B12] bg-[#FFF1EE] px-3 py-1.5 text-[11px] font-bold text-[#C30B12] hover:bg-[#FFE5B4]"
+                  >
+                    {claimingUpi ? 'Notifying...' : "I've Completed UPI Payment"}
+                  </button>
+                )}
               </div>
             ) : null}
 
-            <div className="mt-3 flex items-center justify-center gap-2 rounded-2xl bg-[#FFF7E8] px-4 py-2.5 text-xs font-semibold text-[#8F2800]">
-              <Volume2 className="h-4 w-4 shrink-0 text-[#C30B12]" />
-              <span>
-                Listen for <strong>Token #{placedOrder.tokenNumber}</strong> when your order is
-                ready!
-              </span>
+            <div className="mt-3 flex items-center justify-between rounded-2xl bg-[#FFF7E8] px-3.5 py-2.5 text-left text-xs text-[#8F2800]">
+              <div>
+                <div className="font-bold">Watch Live Status on Your Phone</div>
+                <Link
+                  href={`/track/${encodeURIComponent(placedOrder.id)}`}
+                  target="_blank"
+                  className="text-[11px] font-bold text-[#C30B12] underline"
+                >
+                  Open /track/{placedOrder.id} &rarr;
+                </Link>
+              </div>
+              <Volume2 className="h-5 w-5 shrink-0 text-[#C30B12]" />
             </div>
 
             <button
-              onClick={() => {
-                setPlacedOrder(null);
-                setPlacedLoyalty(null);
-                setActiveSection('All');
-                setSearch('');
-              }}
+              onClick={resetForNextCustomer}
               className="mt-4 w-full rounded-2xl bg-[#C30B12] py-3 text-sm font-bold text-white hover:bg-[#9B080E]"
             >
               Done &bull; Next Order (Auto-closes in {confirmCountdown}s)

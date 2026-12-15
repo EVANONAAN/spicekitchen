@@ -15,12 +15,14 @@ async function LiveWebsiteContent() {
     gstRate: settings.gstRate,
     gstin: settings.gstin,
     upiId: settings.upiId,
+    googleReviewUrl: settings.googleReviewUrl,
     heroBanner: settings.heroBanner,
     voiceEnabled: settings.voiceEnabled,
     voiceLocale: settings.voiceLocale,
     voiceTemplate: settings.voiceTemplate,
     voiceRate: settings.voiceRate,
     requirePin: settings.requirePin,
+    posPresets: settings.posPresets,
     hasStaffPin: Boolean(settings.staffPin),
   };
 

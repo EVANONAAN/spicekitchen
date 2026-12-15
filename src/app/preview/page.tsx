@@ -10,6 +10,7 @@ import {
   Tablet,
 } from 'lucide-react';
 import { AppNav } from '@/components/AppNav';
+import { CafeBackground } from '@/components/CafeBackground';
 
 type ViewMode = 'desktop' | 'tablet' | 'mobile';
 type ScreenPath = '/' | '/kiosk' | '/pos' | '/admin';
@@ -47,7 +48,9 @@ export default function PreviewPage() {
       : { width: '390px', height: '844px', label: 'Mobile (390 × 844)' };
 
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="relative min-h-screen bg-transparent">
+      <CafeBackground />
+      <div className="relative z-10">
       <AppNav />
 
       <div className="mx-auto max-w-[1440px] px-4 py-4 sm:px-6">
@@ -147,6 +150,7 @@ export default function PreviewPage() {
             />
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

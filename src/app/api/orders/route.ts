@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
 import { isStaffAuthorized } from '@/lib/auth';
 import { createOrder, getSettings, listMenuItems, listOrders } from '@/lib/db';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import type {
+  Order,
   OrderItem,
   OrderSource,
   OrderStatus,
@@ -12,15 +14,31 @@ import type {
   PaymentStatus,
 } from '@/lib/types';
 
+function redactOrderForPublic(order: Order): Order {
+  return {
+    ...order,
+    customerPhone: undefined,
+    paymentSplit: undefined,
+    cancelReason: undefined,
+  };
+}
+
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const limitParam = Number(searchParams.get('limit') ?? '200');
     const limit = Number.isFinite(limitParam) ? Math.min(500, Math.max(1, limitParam)) : 200;
     const scope = searchParams.get('scope') === 'active' ? 'active' : 'all';
-    const orders = await listOrders(limit, scope);
+
+    const [orders, settings] = await Promise.all([
+      listOrders(limit, scope),
+      getSettings(),
+    ]);
+    const isStaff = isStaffAuthorized(req, settings.staffPin, settings.requirePin);
+    const safeOrders = isStaff ? orders : orders.map(redactOrderForPublic);
+
     return NextResponse.json(
-      { orders, serverTime: new Date().toISOString() },
+      { orders: safeOrders, serverTime: new Date().toISOString() },
       {
         headers: {
           'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
@@ -54,6 +72,8 @@ export async function POST(req: Request) {
       }>;
       orderNote?: string;
       discount?: number;
+      promoCode?: string;
+      applyLoyaltyReward?: boolean;
       paymentStatus?: PaymentStatus;
       paymentMethod?: PaymentMethod;
       paymentSplit?: PaymentSplit;
@@ -72,6 +92,15 @@ export async function POST(req: Request) {
       if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
         return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
       }
+    } else {
+      const ip = getClientIp(req);
+      const rl = checkRateLimit(`create-order:${ip}`, 25, 60_000);
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { error: 'Too many orders from this device. Please wait a moment.' },
+          { status: 429 }
+        );
+      }
     }
 
     if (!Array.isArray(body.items) || body.items.length === 0) {
@@ -81,12 +110,20 @@ export async function POST(req: Request) {
       );
     }
 
+    if (body.items.length > 40) {
+      return NextResponse.json(
+        { error: 'Maximum 40 line items allowed per order' },
+        { status: 400 }
+      );
+    }
+
     const menuItems = await listMenuItems();
     const menuById = new Map(menuItems.map((m) => [m.id, m]));
 
     const normalizedItems: OrderItem[] = [];
     for (const raw of body.items) {
-      const qty = Math.max(1, Math.round(Number(raw.qty ?? 1)));
+      const qty = Math.min(50, Math.max(1, Math.round(Number(raw.qty ?? 1))));
+      const cleanCustomNote = raw.customNote?.trim().slice(0, 120) || undefined;
       const matched = raw.menuItemId ? menuById.get(raw.menuItemId) : undefined;
       if (matched) {
         normalizedItems.push({
@@ -95,18 +132,18 @@ export async function POST(req: Request) {
           section: matched.section,
           price: matched.price,
           qty,
-          notes: Array.isArray(raw.notes) ? raw.notes.map(String) : [],
-          customNote: raw.customNote?.trim() || undefined,
+          notes: Array.isArray(raw.notes) ? raw.notes.slice(0, 10).map(String) : [],
+          customNote: cleanCustomNote,
         });
       } else if (raw.name?.trim() && raw.price !== undefined) {
         normalizedItems.push({
           menuItemId: raw.menuItemId || `custom-${Date.now()}`,
-          name: raw.name.trim(),
-          section: raw.section?.trim() || 'Counter Custom',
-          price: Math.max(0, Math.round(Number(raw.price))),
+          name: raw.name.trim().slice(0, 80),
+          section: raw.section?.trim().slice(0, 50) || 'Counter Custom',
+          price: Math.max(0, Math.min(5000, Math.round(Number(raw.price)))),
           qty,
-          notes: Array.isArray(raw.notes) ? raw.notes.map(String) : [],
-          customNote: raw.customNote?.trim() || undefined,
+          notes: Array.isArray(raw.notes) ? raw.notes.slice(0, 10).map(String) : [],
+          customNote: cleanCustomNote,
         });
       }
     }
@@ -119,14 +156,16 @@ export async function POST(req: Request) {
     }
 
     const result = await createOrder({
-      customerName: body.customerName,
+      customerName: body.customerName?.slice(0, 60),
       customerPhone: body.customerPhone,
-      tableLabel: body.tableLabel,
+      tableLabel: body.tableLabel?.slice(0, 30),
       orderType: body.orderType ?? 'dine-in',
       source,
       items: normalizedItems,
-      orderNote: body.orderNote,
+      orderNote: body.orderNote?.slice(0, 200),
       discount: staffPrivileged ? body.discount : 0,
+      promoCode: body.promoCode,
+      applyLoyaltyReward: Boolean(body.applyLoyaltyReward),
       paymentStatus: staffPrivileged ? body.paymentStatus : 'unpaid',
       paymentMethod: staffPrivileged ? body.paymentMethod : null,
       paymentSplit: staffPrivileged ? body.paymentSplit : undefined,

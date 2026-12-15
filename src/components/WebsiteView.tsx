@@ -14,6 +14,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { AppNav } from './AppNav';
+import { CafeBackground } from './CafeBackground';
 import { DietaryDot } from './DietaryDot';
 import { formatINR, type PublicShopSettings } from '@/lib/client-api';
 import { SECTION_ORDER } from '@/lib/menu-seed';
@@ -163,7 +164,9 @@ export function WebsiteView({
   }, [filteredItems, sections]);
 
   return (
-    <div className="min-h-screen bg-transparent">
+    <div className="relative min-h-screen bg-transparent">
+      <CafeBackground />
+      <div className="relative z-10">
       {/* Announcement Ribbon */}
       {settings.heroBanner ? (
         <div className="bg-[#C30B12] px-4 py-2 text-center text-xs font-medium text-white sm:text-sm">
@@ -515,6 +518,7 @@ export function WebsiteView({
           </div>
         </div>
       </footer>
+      </div>
     </div>
   );
 }

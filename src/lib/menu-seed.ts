@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   gstRate: 0,
   gstin: '',
   upiId: 'spicekitchen@upi',
+  googleReviewUrl: '',
   heroBanner: 'Freshly Brewed Chai & Crispy Chaats — Order Straight from Our Counter Tablet!',
   voiceEnabled: true,
   voiceLocale: 'en-IN',
@@ -17,6 +18,26 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   voiceRate: 0.95,
   staffPin: '1234',
   requirePin: true,
+  posPresets: [
+    {
+      id: 'preset-2-masala',
+      label: '2x Masala Tea (Low Sugar)',
+      items: [{ name: 'Masala Tea', qty: 2, notes: ['Low Sugar'] }],
+    },
+    {
+      id: 'preset-chai-vadapav',
+      label: 'Chai + Vada Pav Combo',
+      items: [
+        { name: 'Masala Tea', qty: 1, notes: [] },
+        { name: 'Vada Pav', qty: 1, notes: [] },
+      ],
+    },
+    {
+      id: 'preset-2-filter-coffee',
+      label: '2x Filter Coffee (Strong)',
+      items: [{ name: 'Pure Filter Coffee', qty: 2, notes: ['Strong'] }],
+    },
+  ],
 };
 
 interface SeedRow {
@@ -204,6 +225,20 @@ export function createSeedMenu(): MenuItem[] {
       (row.verificationNote.toLowerCase().includes('verify') ||
         row.verificationNote.toLowerCase().includes('least certain'));
 
+    const upsellForSections =
+      row.name === 'Vada Pav' ||
+      row.name === 'Classic Bread Omelette' ||
+      row.name === 'Peri Peri Fries'
+        ? ['Tea', 'Coffee']
+        : undefined;
+
+    const addonSections =
+      row.name === 'Extra Cheese'
+        ? ['Sandwiches - Veg & Toast', 'Non-Veg Sandwiches', 'Pizza', 'Non-Veg Bites & Burgers']
+        : row.name === 'Fried Momos Add-on'
+        ? ['Momos & Wraps']
+        : undefined;
+
     return {
       id: `item-${index + 1}-${slugify(row.name)}`,
       section: row.section,
@@ -216,6 +251,8 @@ export function createSeedMenu(): MenuItem[] {
       verificationNote: row.verificationNote ?? null,
       verified: !isVerifyNote,
       sortOrder: index + 1,
+      upsellForSections,
+      addonSections,
     };
   });
 }

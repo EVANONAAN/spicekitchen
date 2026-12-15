@@ -13,6 +13,8 @@ import type {
   PaymentMethod,
   PaymentSplit,
   PaymentStatus,
+  PettyExpense,
+  PromoCode,
   ShopSettings,
   StoreHealth,
 } from './types';
@@ -38,7 +40,6 @@ function getSql(): SqlTag {
 }
 
 function getShopDayKey(): string {
-  // Format YYYYMMDD in Asia/Kolkata so daily tokens reset at midnight IST
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
@@ -65,7 +66,6 @@ async function runDdlSafe(fn: () => Promise<unknown>) {
     await fn();
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code;
-    // Ignore concurrent DDL duplicate-object race codes in serverless cold starts
     if (code === '42P07' || code === '23505' || code === '42701') return;
     throw err;
   }
@@ -90,9 +90,18 @@ async function ensurePgSchema(): Promise<void> {
           featured BOOLEAN NOT NULL DEFAULT FALSE,
           verification_note TEXT,
           verified BOOLEAN NOT NULL DEFAULT TRUE,
-          sort_order INTEGER NOT NULL DEFAULT 0
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          upsell_for_sections JSONB,
+          addon_sections JSONB
         )
       `
+    );
+
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_menu_items ADD COLUMN IF NOT EXISTS upsell_for_sections JSONB`
+    );
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_menu_items ADD COLUMN IF NOT EXISTS addon_sections JSONB`
     );
 
     await runDdlSafe(
@@ -113,6 +122,10 @@ async function ensurePgSchema(): Promise<void> {
           cancel_reason TEXT,
           subtotal INTEGER NOT NULL,
           discount INTEGER NOT NULL DEFAULT 0,
+          promo_code TEXT,
+          promo_discount DOUBLE PRECISION NOT NULL DEFAULT 0,
+          loyalty_reward_applied BOOLEAN NOT NULL DEFAULT FALSE,
+          loyalty_discount DOUBLE PRECISION NOT NULL DEFAULT 0,
           tax_rate DOUBLE PRECISION NOT NULL DEFAULT 0,
           tax_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
           total DOUBLE PRECISION NOT NULL,
@@ -120,15 +133,28 @@ async function ensurePgSchema(): Promise<void> {
           payment_status TEXT NOT NULL DEFAULT 'unpaid',
           payment_method TEXT,
           payment_split JSONB,
+          upi_claimed BOOLEAN NOT NULL DEFAULT FALSE,
           voice_announced_count INTEGER NOT NULL DEFAULT 0
         )
       `
     );
 
-    // Ensure new columns exist on already-created tables
     await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS table_label TEXT`);
     await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT`);
     await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS payment_split JSONB`);
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS upi_claimed BOOLEAN NOT NULL DEFAULT FALSE`
+    );
+    await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS promo_code TEXT`);
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS promo_discount DOUBLE PRECISION NOT NULL DEFAULT 0`
+    );
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS loyalty_reward_applied BOOLEAN NOT NULL DEFAULT FALSE`
+    );
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS loyalty_discount DOUBLE PRECISION NOT NULL DEFAULT 0`
+    );
 
     await runDdlSafe(
       () => sql`
@@ -136,9 +162,41 @@ async function ensurePgSchema(): Promise<void> {
           phone TEXT PRIMARY KEY,
           name TEXT NOT NULL,
           visits INTEGER NOT NULL DEFAULT 1,
+          rewards_redeemed INTEGER NOT NULL DEFAULT 0,
           total_spent DOUBLE PRECISION NOT NULL DEFAULT 0,
           last_order_id TEXT NOT NULL,
           last_visit_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `
+    );
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_customers ADD COLUMN IF NOT EXISTS rewards_redeemed INTEGER NOT NULL DEFAULT 0`
+    );
+
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_expenses (
+          id TEXT PRIMARY KEY,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          category TEXT NOT NULL,
+          description TEXT NOT NULL,
+          amount DOUBLE PRECISION NOT NULL,
+          paid_from_cash BOOLEAN NOT NULL DEFAULT TRUE
+        )
+      `
+    );
+
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_promos (
+          code TEXT PRIMARY KEY,
+          discount_type TEXT NOT NULL DEFAULT 'flat',
+          discount_value DOUBLE PRECISION NOT NULL DEFAULT 10,
+          min_order DOUBLE PRECISION NOT NULL DEFAULT 0,
+          active BOOLEAN NOT NULL DEFAULT TRUE,
+          redemptions INTEGER NOT NULL DEFAULT 0,
+          total_discount_given DOUBLE PRECISION NOT NULL DEFAULT 0,
+          total_revenue_generated DOUBLE PRECISION NOT NULL DEFAULT 0
         )
       `
     );
@@ -179,11 +237,13 @@ async function ensurePgSchema(): Promise<void> {
       await sql`
         INSERT INTO sk_menu_items (
           id, section, name, price, dietary, is_addon,
-          available, featured, verification_note, verified, sort_order
+          available, featured, verification_note, verified, sort_order,
+          upsell_for_sections, addon_sections
         )
         SELECT
           id, section, name, price, dietary, "isAddon",
-          available, featured, "verificationNote", verified, "sortOrder"
+          available, featured, "verificationNote", verified, "sortOrder",
+          "upsellForSections", "addonSections"
         FROM jsonb_to_recordset(${JSON.stringify(seed)}::jsonb) AS x(
           id TEXT,
           section TEXT,
@@ -195,7 +255,9 @@ async function ensurePgSchema(): Promise<void> {
           featured BOOLEAN,
           "verificationNote" TEXT,
           verified BOOLEAN,
-          "sortOrder" INTEGER
+          "sortOrder" INTEGER,
+          "upsellForSections" JSONB,
+          "addonSections" JSONB
         )
         ON CONFLICT (id) DO NOTHING
       `;
@@ -208,11 +270,12 @@ async function ensurePgSchema(): Promise<void> {
   return _pgInitPromise;
 }
 
-// Local JSON fallback for zero-config local testing before linking Neon Postgres
 interface LocalState {
   menu: MenuItem[];
   orders: Order[];
   customers: CustomerLoyalty[];
+  expenses: PettyExpense[];
+  promos: PromoCode[];
   settings: ShopSettings;
   dailyCounters: Record<string, number>;
 }
@@ -244,6 +307,8 @@ async function readLocalState(): Promise<LocalState> {
       menu: Array.isArray(parsed.menu) && parsed.menu.length > 0 ? parsed.menu : createSeedMenu(),
       orders: Array.isArray(parsed.orders) ? parsed.orders : [],
       customers: Array.isArray(parsed.customers) ? parsed.customers : [],
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+      promos: Array.isArray(parsed.promos) ? parsed.promos : [],
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
       dailyCounters: parsed.dailyCounters ?? {},
     };
@@ -252,6 +317,8 @@ async function readLocalState(): Promise<LocalState> {
       menu: createSeedMenu(),
       orders: [],
       customers: [],
+      expenses: [],
+      promos: [],
       settings: { ...DEFAULT_SETTINGS },
       dailyCounters: {},
     };
@@ -273,6 +340,12 @@ async function mutateLocalState<T>(mutator: (state: LocalState) => T | Promise<T
   return result;
 }
 
+function parseJsonArray(val: unknown): string[] | undefined {
+  if (!val) return undefined;
+  const parsed = typeof val === 'string' ? JSON.parse(val) : val;
+  return Array.isArray(parsed) ? parsed.map(String) : undefined;
+}
+
 function mapPgMenuItem(row: Record<string, unknown>): MenuItem {
   return {
     id: String(row.id),
@@ -286,6 +359,8 @@ function mapPgMenuItem(row: Record<string, unknown>): MenuItem {
     verificationNote: row.verification_note ? String(row.verification_note) : null,
     verified: Boolean(row.verified),
     sortOrder: Number(row.sort_order ?? 0),
+    upsellForSections: parseJsonArray(row.upsell_for_sections),
+    addonSections: parseJsonArray(row.addon_sections),
   };
 }
 
@@ -311,6 +386,10 @@ function mapPgOrder(row: Record<string, unknown>): Order {
     cancelReason: row.cancel_reason ? String(row.cancel_reason) : undefined,
     subtotal: Number(row.subtotal),
     discount: Number(row.discount ?? 0),
+    promoCode: row.promo_code ? String(row.promo_code) : undefined,
+    promoDiscount: Number(row.promo_discount ?? 0),
+    loyaltyRewardApplied: Boolean(row.loyalty_reward_applied),
+    loyaltyDiscount: Number(row.loyalty_discount ?? 0),
     taxRate: Number(row.tax_rate ?? 0),
     taxAmount: Number(row.tax_amount ?? 0),
     total: Number(row.total),
@@ -318,6 +397,7 @@ function mapPgOrder(row: Record<string, unknown>): Order {
     paymentStatus: (row.payment_status as PaymentStatus) || 'unpaid',
     paymentMethod: row.payment_method ? (row.payment_method as PaymentMethod) : null,
     paymentSplit: rawSplit ? (rawSplit as PaymentSplit) : undefined,
+    upiClaimed: Boolean(row.upi_claimed),
     voiceAnnouncedCount: Number(row.voice_announced_count ?? 0),
   };
 }
@@ -327,9 +407,34 @@ function mapPgCustomer(row: Record<string, unknown>): CustomerLoyalty {
     phone: String(row.phone),
     name: String(row.name),
     visits: Number(row.visits ?? 1),
+    rewardsRedeemed: Number(row.rewards_redeemed ?? 0),
     totalSpent: Number(row.total_spent ?? 0),
     lastOrderId: String(row.last_order_id),
     lastVisitAt: new Date(String(row.last_visit_at)).toISOString(),
+  };
+}
+
+function mapPgExpense(row: Record<string, unknown>): PettyExpense {
+  return {
+    id: String(row.id),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    category: String(row.category),
+    description: String(row.description),
+    amount: Number(row.amount),
+    paidFromCash: Boolean(row.paid_from_cash),
+  };
+}
+
+function mapPgPromo(row: Record<string, unknown>): PromoCode {
+  return {
+    code: String(row.code),
+    discountType: (row.discount_type as 'flat' | 'percent') || 'flat',
+    discountValue: Number(row.discount_value ?? 0),
+    minOrder: Number(row.min_order ?? 0),
+    active: Boolean(row.active),
+    redemptions: Number(row.redemptions ?? 0),
+    totalDiscountGiven: Number(row.total_discount_given ?? 0),
+    totalRevenueGenerated: Number(row.total_revenue_generated ?? 0),
   };
 }
 
@@ -379,6 +484,8 @@ export async function upsertMenuItem(
     verificationNote: input.verificationNote ?? null,
     verified: input.verified ?? true,
     sortOrder: Number(input.sortOrder ?? 999),
+    upsellForSections: input.upsellForSections,
+    addonSections: input.addonSections,
   };
 
   if (getDatabaseUrl()) {
@@ -387,11 +494,14 @@ export async function upsertMenuItem(
     const rows = await sql`
       INSERT INTO sk_menu_items (
         id, section, name, price, dietary, is_addon,
-        available, featured, verification_note, verified, sort_order
+        available, featured, verification_note, verified, sort_order,
+        upsell_for_sections, addon_sections
       ) VALUES (
         ${item.id}, ${item.section}, ${item.name}, ${item.price},
         ${item.dietary}, ${item.isAddon}, ${item.available},
-        ${item.featured}, ${item.verificationNote}, ${item.verified}, ${item.sortOrder}
+        ${item.featured}, ${item.verificationNote}, ${item.verified}, ${item.sortOrder},
+        ${item.upsellForSections ? JSON.stringify(item.upsellForSections) : null}::jsonb,
+        ${item.addonSections ? JSON.stringify(item.addonSections) : null}::jsonb
       )
       ON CONFLICT (id) DO UPDATE SET
         section = EXCLUDED.section,
@@ -403,7 +513,9 @@ export async function upsertMenuItem(
         featured = EXCLUDED.featured,
         verification_note = EXCLUDED.verification_note,
         verified = EXCLUDED.verified,
-        sort_order = EXCLUDED.sort_order
+        sort_order = EXCLUDED.sort_order,
+        upsell_for_sections = EXCLUDED.upsell_for_sections,
+        addon_sections = EXCLUDED.addon_sections
       RETURNING *
     `;
     return mapPgMenuItem(rows[0]);
@@ -450,7 +562,9 @@ export async function updateMenuItem(
         featured = ${next.featured},
         verification_note = ${next.verificationNote},
         verified = ${next.verified},
-        sort_order = ${next.sortOrder}
+        sort_order = ${next.sortOrder},
+        upsell_for_sections = ${next.upsellForSections ? JSON.stringify(next.upsellForSections) : null}::jsonb,
+        addon_sections = ${next.addonSections ? JSON.stringify(next.addonSections) : null}::jsonb
       WHERE id = ${id}
       RETURNING *
     `;
@@ -494,6 +608,43 @@ export async function setSectionAvailability(
     state.menu = state.menu.map((m) =>
       m.section === section ? { ...m, available } : m
     );
+    return [...state.menu].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
+    );
+  });
+}
+
+export async function bulkAdjustSectionPrices(
+  section: string,
+  mode: 'flat' | 'percent',
+  value: number
+): Promise<MenuItem[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    if (mode === 'flat') {
+      await sql`
+        UPDATE sk_menu_items
+        SET price = GREATEST(5, ROUND(price + ${value})::int)
+        WHERE section = ${section}
+      `;
+    } else {
+      await sql`
+        UPDATE sk_menu_items
+        SET price = GREATEST(5, ROUND(price * (1 + ${value} / 100.0))::int)
+        WHERE section = ${section}
+      `;
+    }
+    return listMenuItems();
+  }
+
+  return mutateLocalState((state) => {
+    state.menu = state.menu.map((m) => {
+      if (m.section !== section) return m;
+      const nextPrice =
+        mode === 'flat' ? m.price + value : m.price * (1 + value / 100);
+      return { ...m, price: Math.max(5, Math.round(nextPrice)) };
+    });
     return [...state.menu].sort(
       (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
     );
@@ -601,6 +752,69 @@ export async function listOrders(
   return sorted.slice(0, limit);
 }
 
+export async function getOrderById(id: string): Promise<Order | null> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`SELECT * FROM sk_orders WHERE id = ${id} LIMIT 1`;
+    return rows[0] ? mapPgOrder(rows[0]) : null;
+  }
+  const state = await readLocalState();
+  return state.orders.find((o) => o.id === id) ?? null;
+}
+
+export async function markOrderUpiClaimed(id: string): Promise<Order | null> {
+  const now = new Date().toISOString();
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      UPDATE sk_orders
+      SET upi_claimed = TRUE, updated_at = ${now}
+      WHERE id = ${id}
+      RETURNING *
+    `;
+    return rows[0] ? mapPgOrder(rows[0]) : null;
+  }
+  return mutateLocalState((state) => {
+    const idx = state.orders.findIndex((o) => o.id === id);
+    if (idx < 0) return null;
+    state.orders[idx] = { ...state.orders[idx], upiClaimed: true, updatedAt: now };
+    return state.orders[idx];
+  });
+}
+
+export async function getCustomerByPhone(rawPhone: string): Promise<CustomerLoyalty | null> {
+  const phone = normalizeIndianPhone(rawPhone);
+  if (!phone) return null;
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`SELECT * FROM sk_customers WHERE phone = ${phone} LIMIT 1`;
+    return rows[0] ? mapPgCustomer(rows[0]) : null;
+  }
+  const state = await readLocalState();
+  return state.customers.find((c) => c.phone === phone) ?? null;
+}
+
+function computePromoDiscount(promo: PromoCode | null, subtotal: number): number {
+  if (!promo || !promo.active || subtotal < promo.minOrder) return 0;
+  const raw =
+    promo.discountType === 'percent'
+      ? Math.round((subtotal * promo.discountValue) / 100)
+      : Math.round(promo.discountValue);
+  return Math.max(0, Math.min(subtotal, raw));
+}
+
+function computeLoyaltyTeaDiscount(items: OrderItem[]): number {
+  // Free Masala/Spl. Tea (or cheapest Tea item up to ₹30)
+  const teaItems = items.filter((i) => i.section === 'Tea');
+  if (teaItems.length > 0) {
+    return Math.min(...teaItems.map((t) => t.price));
+  }
+  return Math.min(25, items.reduce((s, i) => s + i.price * i.qty, 0));
+}
+
 export interface CreateOrderInput {
   customerName?: string;
   customerPhone?: string;
@@ -610,6 +824,8 @@ export interface CreateOrderInput {
   items: OrderItem[];
   orderNote?: string;
   discount?: number;
+  promoCode?: string;
+  applyLoyaltyReward?: boolean;
   paymentStatus?: PaymentStatus;
   paymentMethod?: PaymentMethod;
   paymentSplit?: PaymentSplit;
@@ -621,21 +837,48 @@ export async function createOrder(
 ): Promise<{ order: Order; customerLoyalty?: CustomerLoyalty | null }> {
   const settings = await getSettings();
   const subtotal = input.items.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const discount = Math.max(0, Math.min(subtotal, Math.round(Number(input.discount ?? 0))));
-  const taxable = Math.max(0, subtotal - discount);
-  const taxRate = settings.gstRate;
-  const taxAmount = Math.round(((taxable * taxRate) / 100) * 100) / 100;
-  const total = Math.round((taxable + taxAmount) * 100) / 100;
+  const manualDiscount = Math.max(0, Math.min(subtotal, Math.round(Number(input.discount ?? 0))));
   const now = new Date().toISOString();
   const status: OrderStatus = input.status ?? 'pending';
   const dayKey = getShopDayKey();
   const counterKey = `daily_token_${dayKey}`;
   const normalizedPhone = normalizeIndianPhone(input.customerPhone);
   const cleanName = (input.customerName || 'Counter Guest').trim();
+  const cleanPromoCode = input.promoCode?.trim().toUpperCase() || undefined;
 
   if (getDatabaseUrl()) {
     await ensurePgSchema();
     const sql = getSql();
+
+    let promoObj: PromoCode | null = null;
+    if (cleanPromoCode) {
+      const pRows = await sql`SELECT * FROM sk_promos WHERE code = ${cleanPromoCode} LIMIT 1`;
+      if (pRows[0]) promoObj = mapPgPromo(pRows[0]);
+    }
+    const promoDiscount = computePromoDiscount(promoObj, subtotal);
+    const appliedPromoCode = promoDiscount > 0 ? promoObj?.code : undefined;
+
+    let loyaltyEligible = false;
+    if (normalizedPhone && input.applyLoyaltyReward) {
+      const cRows = await sql`SELECT * FROM sk_customers WHERE phone = ${normalizedPhone} LIMIT 1`;
+      if (cRows[0]) {
+        const c = mapPgCustomer(cRows[0]);
+        if (c.visits - c.rewardsRedeemed * 10 >= 10) {
+          loyaltyEligible = true;
+        }
+      }
+    }
+    const loyaltyDiscount = loyaltyEligible ? computeLoyaltyTeaDiscount(input.items) : 0;
+
+    const totalDiscount = Math.min(
+      subtotal,
+      manualDiscount + promoDiscount + loyaltyDiscount
+    );
+    const taxable = Math.max(0, subtotal - totalDiscount);
+    const taxRate = settings.gstRate;
+    const taxAmount = Math.round(((taxable * taxRate) / 100) * 100) / 100;
+    const total = Math.round((taxable + taxAmount) * 100) / 100;
+
     const counterRows = await sql`
       INSERT INTO sk_counters (id, value)
       VALUES (${counterKey}, 1)
@@ -651,8 +894,10 @@ export async function createOrder(
       INSERT INTO sk_orders (
         id, token_number, created_at, updated_at, ready_at,
         customer_name, customer_phone, table_label, order_type, source,
-        items, order_note, subtotal, discount, tax_rate, tax_amount, total,
-        status, payment_status, payment_method, payment_split, voice_announced_count
+        items, order_note, subtotal, discount,
+        promo_code, promo_discount, loyalty_reward_applied, loyalty_discount,
+        tax_rate, tax_amount, total,
+        status, payment_status, payment_method, payment_split, upi_claimed, voice_announced_count
       ) VALUES (
         ${id}, ${tokenNumber}, ${now}, ${now}, ${readyAt},
         ${cleanName},
@@ -662,24 +907,40 @@ export async function createOrder(
         ${input.source ?? 'kiosk'},
         ${JSON.stringify(input.items)}::jsonb,
         ${(input.orderNote || '').trim()},
-        ${subtotal}, ${discount}, ${taxRate}, ${taxAmount}, ${total},
+        ${subtotal}, ${totalDiscount},
+        ${appliedPromoCode ?? null}, ${promoDiscount}, ${loyaltyEligible}, ${loyaltyDiscount},
+        ${taxRate}, ${taxAmount}, ${total},
         ${status},
         ${input.paymentStatus ?? 'unpaid'},
         ${input.paymentMethod ?? null},
         ${input.paymentSplit ? JSON.stringify(input.paymentSplit) : null}::jsonb,
+        ${false},
         ${voiceAnnouncedCount}
       )
       RETURNING *
     `;
 
+    if (appliedPromoCode && promoDiscount > 0) {
+      await sql`
+        UPDATE sk_promos
+        SET
+          redemptions = redemptions + 1,
+          total_discount_given = total_discount_given + ${promoDiscount},
+          total_revenue_generated = total_revenue_generated + ${total}
+        WHERE code = ${appliedPromoCode}
+      `;
+    }
+
     let loyalty: CustomerLoyalty | null = null;
     if (normalizedPhone) {
+      const redeemInc = loyaltyEligible ? 1 : 0;
       const custRows = await sql`
-        INSERT INTO sk_customers (phone, name, visits, total_spent, last_order_id, last_visit_at)
-        VALUES (${normalizedPhone}, ${cleanName}, 1, ${total}, ${id}, ${now})
+        INSERT INTO sk_customers (phone, name, visits, rewards_redeemed, total_spent, last_order_id, last_visit_at)
+        VALUES (${normalizedPhone}, ${cleanName}, 1, ${redeemInc}, ${total}, ${id}, ${now})
         ON CONFLICT (phone) DO UPDATE SET
           name = CASE WHEN EXCLUDED.name <> 'Counter Guest' THEN EXCLUDED.name ELSE sk_customers.name END,
           visits = sk_customers.visits + 1,
+          rewards_redeemed = sk_customers.rewards_redeemed + ${redeemInc},
           total_spent = sk_customers.total_spent + EXCLUDED.total_spent,
           last_order_id = EXCLUDED.last_order_id,
           last_visit_at = EXCLUDED.last_visit_at
@@ -692,6 +953,31 @@ export async function createOrder(
   }
 
   return mutateLocalState((state) => {
+    const promoObj = cleanPromoCode
+      ? state.promos.find((p) => p.code === cleanPromoCode) ?? null
+      : null;
+    const promoDiscount = computePromoDiscount(promoObj, subtotal);
+    const appliedPromoCode = promoDiscount > 0 ? promoObj?.code : undefined;
+
+    const existingCust = normalizedPhone
+      ? state.customers.find((c) => c.phone === normalizedPhone)
+      : undefined;
+    const loyaltyEligible = Boolean(
+      existingCust &&
+        input.applyLoyaltyReward &&
+        existingCust.visits - existingCust.rewardsRedeemed * 10 >= 10
+    );
+    const loyaltyDiscount = loyaltyEligible ? computeLoyaltyTeaDiscount(input.items) : 0;
+
+    const totalDiscount = Math.min(
+      subtotal,
+      manualDiscount + promoDiscount + loyaltyDiscount
+    );
+    const taxable = Math.max(0, subtotal - totalDiscount);
+    const taxRate = settings.gstRate;
+    const taxAmount = Math.round(((taxable * taxRate) / 100) * 100) / 100;
+    const total = Math.round((taxable + taxAmount) * 100) / 100;
+
     const tokenNumber = (state.dailyCounters[counterKey] ?? 0) + 1;
     state.dailyCounters[counterKey] = tokenNumber;
     const id = `SK-${dayKey}-${String(tokenNumber).padStart(3, '0')}`;
@@ -710,7 +996,11 @@ export async function createOrder(
       items: input.items,
       orderNote: (input.orderNote || '').trim(),
       subtotal,
-      discount,
+      discount: totalDiscount,
+      promoCode: appliedPromoCode,
+      promoDiscount,
+      loyaltyRewardApplied: loyaltyEligible,
+      loyaltyDiscount,
       taxRate,
       taxAmount,
       total,
@@ -718,25 +1008,33 @@ export async function createOrder(
       paymentStatus: input.paymentStatus ?? 'unpaid',
       paymentMethod: input.paymentMethod ?? null,
       paymentSplit: input.paymentSplit,
+      upiClaimed: false,
       voiceAnnouncedCount: status === 'ready' ? 1 : 0,
     };
     state.orders.unshift(order);
 
+    if (promoObj && promoDiscount > 0) {
+      promoObj.redemptions += 1;
+      promoObj.totalDiscountGiven += promoDiscount;
+      promoObj.totalRevenueGenerated += total;
+    }
+
     let loyalty: CustomerLoyalty | null = null;
     if (normalizedPhone) {
-      const existing = state.customers.find((c) => c.phone === normalizedPhone);
-      if (existing) {
-        if (cleanName !== 'Counter Guest') existing.name = cleanName;
-        existing.visits += 1;
-        existing.totalSpent += total;
-        existing.lastOrderId = id;
-        existing.lastVisitAt = now;
-        loyalty = { ...existing };
+      if (existingCust) {
+        if (cleanName !== 'Counter Guest') existingCust.name = cleanName;
+        existingCust.visits += 1;
+        if (loyaltyEligible) existingCust.rewardsRedeemed += 1;
+        existingCust.totalSpent += total;
+        existingCust.lastOrderId = id;
+        existingCust.lastVisitAt = now;
+        loyalty = { ...existingCust };
       } else {
         loyalty = {
           phone: normalizedPhone,
           name: cleanName,
           visits: 1,
+          rewardsRedeemed: 0,
           totalSpent: total,
           lastOrderId: id,
           lastVisitAt: now,
@@ -880,6 +1178,185 @@ export async function listCustomers(): Promise<CustomerLoyalty[]> {
   );
 }
 
+export async function listExpenses(): Promise<PettyExpense[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM sk_expenses
+      ORDER BY created_at DESC
+      LIMIT 300
+    `;
+    return rows.map(mapPgExpense);
+  }
+  const state = await readLocalState();
+  return [...state.expenses].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+export async function addExpense(input: {
+  category: string;
+  description: string;
+  amount: number;
+  paidFromCash?: boolean;
+}): Promise<PettyExpense> {
+  const expense: PettyExpense = {
+    id: `exp-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    category: input.category.trim() || 'Supplies',
+    description: input.description.trim(),
+    amount: Math.max(0, Math.round(Number(input.amount) * 100) / 100),
+    paidFromCash: input.paidFromCash ?? true,
+  };
+
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      INSERT INTO sk_expenses (id, created_at, category, description, amount, paid_from_cash)
+      VALUES (${expense.id}, ${expense.createdAt}, ${expense.category}, ${expense.description}, ${expense.amount}, ${expense.paidFromCash})
+      RETURNING *
+    `;
+    return mapPgExpense(rows[0]);
+  }
+
+  return mutateLocalState((state) => {
+    state.expenses.unshift(expense);
+    return expense;
+  });
+}
+
+export async function deleteExpense(id: string): Promise<boolean> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`DELETE FROM sk_expenses WHERE id = ${id} RETURNING id`;
+    return rows.length > 0;
+  }
+  return mutateLocalState((state) => {
+    const before = state.expenses.length;
+    state.expenses = state.expenses.filter((e) => e.id !== id);
+    return state.expenses.length < before;
+  });
+}
+
+export async function listPromos(): Promise<PromoCode[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`SELECT * FROM sk_promos ORDER BY code ASC`;
+    return rows.map(mapPgPromo);
+  }
+  const state = await readLocalState();
+  return [...state.promos].sort((a, b) => a.code.localeCompare(b.code));
+}
+
+export async function upsertPromo(input: {
+  code: string;
+  discountType?: 'flat' | 'percent';
+  discountValue?: number;
+  minOrder?: number;
+  active?: boolean;
+}): Promise<PromoCode> {
+  const code = input.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (!code) throw new Error('Valid promo code required');
+
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      INSERT INTO sk_promos (code, discount_type, discount_value, min_order, active)
+      VALUES (
+        ${code},
+        ${input.discountType ?? 'flat'},
+        ${Math.max(1, Number(input.discountValue ?? 10))},
+        ${Math.max(0, Number(input.minOrder ?? 0))},
+        ${input.active ?? true}
+      )
+      ON CONFLICT (code) DO UPDATE SET
+        discount_type = EXCLUDED.discount_type,
+        discount_value = EXCLUDED.discount_value,
+        min_order = EXCLUDED.min_order,
+        active = EXCLUDED.active
+      RETURNING *
+    `;
+    return mapPgPromo(rows[0]);
+  }
+
+  return mutateLocalState((state) => {
+    const idx = state.promos.findIndex((p) => p.code === code);
+    if (idx >= 0) {
+      state.promos[idx] = {
+        ...state.promos[idx],
+        discountType: input.discountType ?? state.promos[idx].discountType,
+        discountValue:
+          input.discountValue !== undefined
+            ? Math.max(1, Number(input.discountValue))
+            : state.promos[idx].discountValue,
+        minOrder:
+          input.minOrder !== undefined
+            ? Math.max(0, Number(input.minOrder))
+            : state.promos[idx].minOrder,
+        active: input.active ?? state.promos[idx].active,
+      };
+      return state.promos[idx];
+    }
+    const created: PromoCode = {
+      code,
+      discountType: input.discountType ?? 'flat',
+      discountValue: Math.max(1, Number(input.discountValue ?? 10)),
+      minOrder: Math.max(0, Number(input.minOrder ?? 0)),
+      active: input.active ?? true,
+      redemptions: 0,
+      totalDiscountGiven: 0,
+      totalRevenueGenerated: 0,
+    };
+    state.promos.push(created);
+    return created;
+  });
+}
+
+export async function deletePromo(code: string): Promise<boolean> {
+  const clean = code.trim().toUpperCase();
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`DELETE FROM sk_promos WHERE code = ${clean} RETURNING code`;
+    return rows.length > 0;
+  }
+  return mutateLocalState((state) => {
+    const before = state.promos.length;
+    state.promos = state.promos.filter((p) => p.code !== clean);
+    return state.promos.length < before;
+  });
+}
+
+export async function validatePromoPreview(
+  rawCode: string,
+  subtotal: number
+): Promise<{ valid: boolean; discount: number; promo?: PromoCode; reason?: string }> {
+  const clean = rawCode.trim().toUpperCase();
+  if (!clean) return { valid: false, discount: 0, reason: 'Enter a promo code' };
+  const promos = await listPromos();
+  const promo = promos.find((p) => p.code === clean);
+  if (!promo || !promo.active) {
+    return { valid: false, discount: 0, reason: 'Promo code is invalid or inactive' };
+  }
+  if (subtotal < promo.minOrder) {
+    return {
+      valid: false,
+      discount: 0,
+      reason: `Minimum order ₹${promo.minOrder} required`,
+    };
+  }
+  return {
+    valid: true,
+    discount: computePromoDiscount(promo, subtotal),
+    promo,
+  };
+}
+
 export async function resetDemoMenu(): Promise<MenuItem[]> {
   const seed = createSeedMenu();
   if (getDatabaseUrl()) {
@@ -888,11 +1365,13 @@ export async function resetDemoMenu(): Promise<MenuItem[]> {
     await sql`
       INSERT INTO sk_menu_items (
         id, section, name, price, dietary, is_addon,
-        available, featured, verification_note, verified, sort_order
+        available, featured, verification_note, verified, sort_order,
+        upsell_for_sections, addon_sections
       )
       SELECT
         id, section, name, price, dietary, "isAddon",
-        available, featured, "verificationNote", verified, "sortOrder"
+        available, featured, "verificationNote", verified, "sortOrder",
+        "upsellForSections", "addonSections"
       FROM jsonb_to_recordset(${JSON.stringify(seed)}::jsonb) AS x(
         id TEXT,
         section TEXT,
@@ -904,7 +1383,9 @@ export async function resetDemoMenu(): Promise<MenuItem[]> {
         featured BOOLEAN,
         "verificationNote" TEXT,
         verified BOOLEAN,
-        "sortOrder" INTEGER
+        "sortOrder" INTEGER,
+        "upsellForSections" JSONB,
+        "addonSections" JSONB
       )
       ON CONFLICT (id) DO NOTHING
     `;

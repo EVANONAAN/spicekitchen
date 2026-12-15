@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
 import { isStaffAuthorized } from '@/lib/auth';
 import {
+  bulkAdjustSectionPrices,
   getSettings,
   listMenuItems,
   resetDemoMenu,
@@ -49,6 +50,10 @@ export async function POST(req: Request) {
       verificationNote?: string | null;
       verified?: boolean;
       sortOrder?: number;
+      upsellForSections?: string[];
+      addonSections?: string[];
+      mode?: 'flat' | 'percent';
+      value?: number;
     };
 
     if (body.action === 'restore_seed') {
@@ -63,6 +68,16 @@ export async function POST(req: Request) {
         Boolean(body.available)
       );
       metric('menu.updated', 1, { outcome: 'success', action: 'section_toggle' });
+      return NextResponse.json({ items });
+    }
+
+    if (body.action === 'bulk_price_adjust' && body.section?.trim() && body.value !== undefined) {
+      const items = await bulkAdjustSectionPrices(
+        body.section.trim(),
+        body.mode === 'percent' ? 'percent' : 'flat',
+        Number(body.value)
+      );
+      metric('menu.updated', 1, { outcome: 'success', action: 'bulk_price_adjust' });
       return NextResponse.json({ items });
     }
 
@@ -85,6 +100,8 @@ export async function POST(req: Request) {
       verificationNote: body.verificationNote,
       verified: body.verified,
       sortOrder: body.sortOrder,
+      upsellForSections: body.upsellForSections,
+      addonSections: body.addonSections,
     });
 
     metric('menu.updated', 1, { outcome: 'success', action: 'upsert' });

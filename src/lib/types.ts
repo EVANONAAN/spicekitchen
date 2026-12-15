@@ -12,6 +12,8 @@ export interface MenuItem {
   verificationNote: string | null;
   verified: boolean;
   sortOrder: number;
+  upsellForSections?: string[];
+  addonSections?: string[];
 }
 
 export interface OrderItem {
@@ -59,6 +61,10 @@ export interface Order {
   cancelReason?: string;
   subtotal: number;
   discount: number;
+  promoCode?: string;
+  promoDiscount?: number;
+  loyaltyRewardApplied?: boolean;
+  loyaltyDiscount?: number;
   taxRate: number;
   taxAmount: number;
   total: number;
@@ -66,6 +72,7 @@ export interface Order {
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod;
   paymentSplit?: PaymentSplit;
+  upiClaimed?: boolean;
   voiceAnnouncedCount: number;
 }
 
@@ -73,9 +80,36 @@ export interface CustomerLoyalty {
   phone: string;
   name: string;
   visits: number;
+  rewardsRedeemed: number;
   totalSpent: number;
   lastOrderId: string;
   lastVisitAt: string;
+}
+
+export interface PettyExpense {
+  id: string;
+  createdAt: string;
+  category: string;
+  description: string;
+  amount: number;
+  paidFromCash: boolean;
+}
+
+export interface PromoCode {
+  code: string;
+  discountType: 'flat' | 'percent';
+  discountValue: number;
+  minOrder: number;
+  active: boolean;
+  redemptions: number;
+  totalDiscountGiven: number;
+  totalRevenueGenerated: number;
+}
+
+export interface PosPreset {
+  id: string;
+  label: string;
+  items: Array<{ name: string; qty: number; notes: string[] }>;
 }
 
 export interface ShopSettings {
@@ -87,6 +121,7 @@ export interface ShopSettings {
   gstRate: number;
   gstin: string;
   upiId: string;
+  googleReviewUrl: string;
   heroBanner: string;
   voiceEnabled: boolean;
   voiceLocale: VoiceLocale;
@@ -94,6 +129,7 @@ export interface ShopSettings {
   voiceRate: number;
   staffPin: string;
   requirePin: boolean;
+  posPresets: PosPreset[];
 }
 
 export interface StoreHealth {
