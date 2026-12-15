@@ -393,7 +393,7 @@ export default function PosPage() {
       : '';
 
   return (
-    <div className="min-h-screen bg-[#FFF8F6]">
+    <div className="min-h-screen bg-transparent">
       <AppNav shopName={settings.shopName} />
 
       <PinGate title="Billing & Kitchen POS" requirePin={settings.requirePin}>

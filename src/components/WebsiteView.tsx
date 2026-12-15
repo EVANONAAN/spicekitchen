@@ -19,6 +19,93 @@ import { formatINR, type PublicShopSettings } from '@/lib/client-api';
 import { SECTION_ORDER } from '@/lib/menu-seed';
 import type { DietaryType, MenuItem } from '@/lib/types';
 
+const MARQUEE_TAGS = [
+  'SPL. CHAI ₹20',
+  'MASALA TEA ₹25',
+  'GINGER TEA ₹25',
+  'PURE FILTER COFFEE ₹30',
+  'MUMBAI PANI PURI ₹35',
+  'HOT VADA PAV ₹60',
+  'PERI PERI FRIES ₹80',
+  'OREO THICK SHAKE ₹85',
+  'CHICKEN MOMOS ₹90',
+  'PANEER TIKKA PIZZA ₹140',
+];
+
+function SteamingChaiScene() {
+  return (
+    <div className="relative flex items-center justify-center">
+      <div className="relative flex h-44 w-44 items-center justify-center rounded-full border-2 border-[#F7941D]/40 bg-gradient-to-br from-[#FFF7E8] via-white to-[#FFE8E5] shadow-inner">
+        {/* Live rising steam wisps */}
+        <svg
+          className="pointer-events-none absolute -top-6 h-24 w-28 text-[#C30B12]"
+          viewBox="0 0 120 100"
+          fill="none"
+        >
+          <path
+            d="M36 82c-6-12 8-20 1-34-5-10 4-18 4-24"
+            stroke="currentColor"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            className="animate-cafe-steam"
+          />
+          <path
+            d="M60 85c-6-13 9-22 2-36-5-10 5-19 5-26"
+            stroke="#F7941D"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            className="animate-cafe-steam-delay-1"
+          />
+          <path
+            d="M84 82c-6-12 8-20 1-34-5-10 4-18 4-24"
+            stroke="currentColor"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            className="animate-cafe-steam-delay-2"
+          />
+        </svg>
+
+        {/* Bobbing Cutting Chai Glass + Saucer */}
+        <svg
+          className="h-28 w-28 animate-cafe-bob drop-shadow-md"
+          viewBox="0 0 120 120"
+          fill="none"
+        >
+          {/* Saucer */}
+          <ellipse cx="60" cy="96" rx="38" ry="8" fill="#C30B12" fillOpacity="0.16" />
+          <path
+            d="M26 92h68c-4 7-16 10-34 10s-30-3-34-10Z"
+            fill="#FAC50F"
+            stroke="#C30B12"
+            strokeWidth="2.8"
+          />
+          {/* Chai Glass */}
+          <path
+            d="M35 36h50l-6.5 52a6 6 0 0 1-6 5.2H47.5a6 6 0 0 1-6-5.2L35 36Z"
+            fill="#FFFFFF"
+            stroke="#C30B12"
+            strokeWidth="3"
+          />
+          {/* Hot Masala Chai liquid */}
+          <path
+            d="M38.5 50h43l-4.6 36a4 4 0 0 1-4 3.5H47.1a4 4 0 0 1-4-3.5l-4.6-36Z"
+            fill="#F7941D"
+            fillOpacity="0.88"
+          />
+          {/* Froth highlight */}
+          <ellipse cx="60" cy="50" rx="21.5" ry="4" fill="#FAC50F" />
+          {/* Rim */}
+          <ellipse cx="60" cy="36" rx="25" ry="4.5" fill="#FFF8F6" stroke="#C30B12" strokeWidth="2.8" />
+          {/* Spice specks */}
+          <circle cx="53" cy="50" r="1.5" fill="#C30B12" />
+          <circle cx="64" cy="51" r="1.4" fill="#C30B12" />
+          <circle cx="58" cy="48.5" r="1.2" fill="#5C1A00" />
+        </svg>
+      </div>
+    </div>
+  );
+}
+
 export function WebsiteView({
   initialMenu,
   settings,
@@ -29,6 +116,7 @@ export function WebsiteView({
   const [search, setSearch] = useState('');
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryType>('all');
   const [activeSection, setActiveSection] = useState<string>('All');
+  const [heroNotePreview, setHeroNotePreview] = useState<string>('Low Sugar');
 
   const sections = useMemo(() => {
     const present = new Set(initialMenu.map((m) => m.section));
@@ -75,7 +163,7 @@ export function WebsiteView({
   }, [filteredItems, sections]);
 
   return (
-    <div className="min-h-screen bg-[#FFF8F6]">
+    <div className="min-h-screen bg-transparent">
       {/* Announcement Ribbon */}
       {settings.heroBanner ? (
         <div className="bg-[#C30B12] px-4 py-2 text-center text-xs font-medium text-white sm:text-sm">
@@ -89,23 +177,46 @@ export function WebsiteView({
       <AppNav shopName={settings.shopName} />
 
       {/* Hero Section */}
-      <section className="relative overflow-hidden border-b border-[#F1D8D6] bg-gradient-to-br from-[#FFFFFF] via-[#FFF4F2] to-[#FFE6E2]">
-        <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:items-center lg:py-20">
+      <section className="relative overflow-hidden border-b border-[#F1D8D6] bg-gradient-to-br from-white/80 via-[#FFF4F2]/75 to-[#FFE6E2]/80 backdrop-blur-[2px]">
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:items-center lg:py-16">
           <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#F7941D]/55 bg-[#FFF3D6] px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#8F2800]">
-              <Coffee className="h-3.5 w-3.5" />
-              Freshly Brewed & Made to Order
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#F7941D]/55 bg-[#FFF3D6]/90 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#8F2800]">
+              <Coffee className="h-3.5 w-3.5 text-[#C30B12]" />
+              Freshly Brewed &amp; Made to Order
             </div>
             <h1 className="mt-5 font-display text-4xl font-bold tracking-tight text-[#1B1112] sm:text-5xl lg:text-6xl">
               {settings.shopName}
             </h1>
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#5C3A3D] sm:text-lg">
               {settings.tagline}. Customize every cup—low sugar, no sugar, ginger punch, or extra
-              ice—straight on our counter tablet and hear your order called live when it&apos;s piping
-              hot.
+              ice—straight on our counter tablet and hear your token called live when it&apos;s
+              piping hot.
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center gap-3">
+            {/* Quick Interactive Chai Mood Preview */}
+            <div className="mt-6 rounded-2xl border border-[#F1D8D6] bg-white/85 p-3.5 shadow-xs backdrop-blur-xs sm:inline-flex sm:items-center sm:gap-3">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#C30B12]">
+                Your Chai Style:
+              </span>
+              <div className="mt-2 flex flex-wrap gap-1.5 sm:mt-0">
+                {['No Sugar', 'Low Sugar', 'Extra Ginger', 'Low Ice', 'Strong'].map((mood) => (
+                  <button
+                    key={mood}
+                    type="button"
+                    onClick={() => setHeroNotePreview(mood)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                      heroNotePreview === mood
+                        ? 'bg-[#C30B12] text-white'
+                        : 'bg-[#FFF8F6] text-[#5C3A3D] hover:bg-[#FFEBD2]'
+                    }`}
+                  >
+                    {mood}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-7 flex flex-wrap items-center gap-3">
               <a
                 href="#live-menu"
                 className="inline-flex items-center gap-2 rounded-2xl bg-[#C30B12] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-red-950/15 transition hover:bg-[#9B080E]"
@@ -115,14 +226,14 @@ export function WebsiteView({
               </a>
               <Link
                 href="/kiosk"
-                className="inline-flex items-center gap-2 rounded-2xl border border-[#E6C2BF] bg-white px-6 py-3.5 text-sm font-bold text-[#1B1112] shadow-xs transition hover:border-[#C30B12] hover:bg-[#FFF5F3]"
+                className="inline-flex items-center gap-2 rounded-2xl border border-[#E6C2BF] bg-white/95 px-6 py-3.5 text-sm font-bold text-[#1B1112] shadow-xs transition hover:border-[#C30B12] hover:bg-[#FFF5F3]"
               >
                 <Tablet className="h-4 w-4 text-[#C30B12]" />
-                Open Counter Tablet
+                Order Now ({heroNotePreview})
               </Link>
             </div>
 
-            <div className="mt-8 flex flex-wrap gap-6 text-xs font-medium text-[#6B4C4E] sm:text-sm">
+            <div className="mt-7 flex flex-wrap gap-6 text-xs font-medium text-[#6B4C4E] sm:text-sm">
               <span className="flex items-center gap-1.5">
                 <Clock className="h-4 w-4 text-[#C30B12]" />
                 {settings.openHours}
@@ -138,26 +249,24 @@ export function WebsiteView({
             </div>
           </div>
 
-          {/* Right Highlight Card */}
+          {/* Right Café Scene + Specials Board */}
           <div className="lg:col-span-5">
-            <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6 shadow-xl shadow-red-950/5">
-              <div className="flex items-center justify-between border-b border-[#FFF1EE] pb-4">
+            <div className="rounded-3xl border border-[#F1D8D6] bg-white/90 p-6 shadow-xl shadow-red-950/5 backdrop-blur-xs">
+              <div className="flex items-center justify-between gap-4 border-b border-[#FFF1EE] pb-4">
                 <div>
                   <span className="text-xs font-bold uppercase tracking-widest text-[#C30B12]">
-                    Counter Specials
+                    Brewing Live Now
                   </span>
                   <h2 className="font-display text-2xl font-bold text-[#1B1112]">
-                    Quick Chai & Bites
+                    Chai &amp; Counter Board
                   </h2>
                 </div>
-                <span className="rounded-xl bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
-                  Live Prices
-                </span>
+                <SteamingChaiScene />
               </div>
 
-              <div className="mt-4 divide-y divide-[#F9E4E2]">
+              <div className="mt-3 divide-y divide-[#F9E4E2]">
                 {featuredItems.slice(0, 5).map((item) => (
-                  <div key={item.id} className="flex items-center justify-between py-3">
+                  <div key={item.id} className="flex items-center justify-between py-2.5">
                     <div className="flex items-center gap-2.5">
                       <DietaryDot dietary={item.dietary} />
                       <div>
@@ -172,23 +281,35 @@ export function WebsiteView({
                 ))}
               </div>
 
-              <div className="mt-5 rounded-2xl bg-[#FFF8F6] p-4">
+              <div className="mt-4 rounded-2xl bg-[#FFF8F6] p-3.5">
                 <div className="flex items-start gap-3">
                   <div className="rounded-xl bg-[#FFEBD2] p-2 text-[#C30B12]">
                     <Volume2 className="h-5 w-5" />
                   </div>
                   <div>
                     <div className="text-sm font-bold text-[#1B1112]">
-                      Counter Tablet + Voice Pickup
+                      Counter Tablet + Live Voice Pickup
                     </div>
                     <p className="mt-0.5 text-xs leading-relaxed text-[#6B4C4E]">
-                      Add your items on the counter tablet with custom sugar &amp; ice notes. When
-                      our team finishes preparing, the tablet announces your Order ID aloud!
+                      Add items on the counter tablet with sugar &amp; ice notes. When ready, the
+                      counter screen pops up and announces your token aloud!
                     </p>
                   </div>
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Continuous Moving Café Marquee Strip */}
+        <div className="overflow-hidden border-t border-[#F1D8D6] bg-[#C30B12] py-2.5 text-white">
+          <div className="flex w-max animate-cafe-marquee items-center gap-8 whitespace-nowrap text-xs font-bold tracking-widest uppercase">
+            {[...MARQUEE_TAGS, ...MARQUEE_TAGS].map((tag, idx) => (
+              <span key={idx} className="inline-flex items-center gap-3">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#FAC50F]" />
+                <span>{tag}</span>
+              </span>
+            ))}
           </div>
         </div>
       </section>
@@ -216,7 +337,7 @@ export function WebsiteView({
           {featuredItems.map((item) => (
             <div
               key={item.id}
-              className="flex flex-col justify-between rounded-2xl border border-[#F1D8D6] bg-white p-4 shadow-xs transition hover:-translate-y-0.5 hover:shadow-md"
+              className="flex flex-col justify-between rounded-2xl border border-[#F1D8D6] bg-white/90 p-4 shadow-xs backdrop-blur-xs transition hover:-translate-y-0.5 hover:border-[#F7941D] hover:shadow-md"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -244,7 +365,10 @@ export function WebsiteView({
       </section>
 
       {/* Full Interactive Menu */}
-      <section id="live-menu" className="border-t border-[#F1D8D6] bg-white/70 py-14">
+      <section
+        id="live-menu"
+        className="border-t border-[#F1D8D6] bg-white/75 py-14 backdrop-blur-[2px]"
+      >
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
             <div>
@@ -290,7 +414,7 @@ export function WebsiteView({
               className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
                 activeSection === 'All'
                   ? 'bg-[#C30B12] text-white'
-                  : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
+                  : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
               }`}
             >
               All Sections ({initialMenu.length})
@@ -302,7 +426,7 @@ export function WebsiteView({
                 className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
                   activeSection === sec
                     ? 'bg-[#C30B12] text-white'
-                    : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
+                    : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
                 }`}
               >
                 {sec}
@@ -310,7 +434,6 @@ export function WebsiteView({
             ))}
           </div>
 
-          {/* Grouped Sections */}
           {groupedMenu.length === 0 ? (
             <div className="mt-8 rounded-3xl border border-dashed border-[#E6C2BF] bg-white p-12 text-center">
               <p className="text-sm font-semibold text-[#6B4C4E]">
@@ -333,7 +456,7 @@ export function WebsiteView({
                         key={item.id}
                         className={`flex items-center justify-between rounded-2xl border p-4 transition ${
                           item.available
-                            ? 'border-[#F1D8D6] bg-white hover:border-[#F7941D]'
+                            ? 'border-[#F1D8D6] bg-white/95 hover:border-[#F7941D]'
                             : 'border-stone-200 bg-stone-100/70 opacity-65'
                         }`}
                       >
@@ -374,9 +497,7 @@ export function WebsiteView({
       <footer className="border-t border-[#F1D8D6] bg-[#C30B12] py-10 text-white">
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-6 px-4 sm:flex-row sm:items-center sm:px-6">
           <div>
-            <div className="font-display text-2xl font-bold text-white">
-              {settings.shopName}
-            </div>
+            <div className="font-display text-2xl font-bold text-white">{settings.shopName}</div>
             <p className="mt-1 text-xs text-white/80">
               {settings.address} &bull; {settings.openHours} &bull; {settings.phone}
             </p>

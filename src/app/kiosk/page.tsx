@@ -552,7 +552,7 @@ export default function KioskPage() {
       : '';
 
   return (
-    <div className="min-h-screen bg-[#FFF8F6]">
+    <div className="min-h-screen bg-transparent">
       {!kioskLocked ? <AppNav shopName={settings.shopName} /> : null}
 
       {/* Kiosk Top Bar */}

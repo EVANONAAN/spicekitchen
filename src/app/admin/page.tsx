@@ -492,7 +492,7 @@ export default function AdminPage() {
     : '';
 
   return (
-    <div className="min-h-screen bg-[#FFF8F6]">
+    <div className="min-h-screen bg-transparent">
       <AppNav shopName={settings.shopName} />
 
       <PinGate title="Admin Control Panel" requirePin={settings.requirePin}>
