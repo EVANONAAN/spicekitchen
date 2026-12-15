@@ -176,26 +176,26 @@ export function WebsiteView({
 
       <AppNav shopName={settings.shopName} />
 
-      {/* Hero Section */}
-      <section className="relative overflow-hidden border-b border-[#F1D8D6] bg-gradient-to-br from-white/80 via-[#FFF4F2]/75 to-[#FFE6E2]/80 backdrop-blur-[2px]">
+      {/* Cinematic Hero Section over Live Tea-Pouring Video */}
+      <section className="relative overflow-hidden border-b border-[#F1D8D6] bg-gradient-to-r from-[#1B1112]/82 via-[#33080B]/68 to-[#C30B12]/45 text-white">
         <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:items-center lg:py-16">
           <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#F7941D]/55 bg-[#FFF3D6]/90 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#8F2800]">
-              <Coffee className="h-3.5 w-3.5 text-[#C30B12]" />
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#FAC50F]/50 bg-[#C30B12]/85 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#FAC50F] shadow-sm">
+              <Coffee className="h-3.5 w-3.5 text-[#FAC50F]" />
               Freshly Brewed &amp; Made to Order
             </div>
-            <h1 className="mt-5 font-display text-4xl font-bold tracking-tight text-[#1B1112] sm:text-5xl lg:text-6xl">
+            <h1 className="mt-5 font-display text-4xl font-bold tracking-tight text-white drop-shadow-sm sm:text-5xl lg:text-6xl">
               {settings.shopName}
             </h1>
-            <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#5C3A3D] sm:text-lg">
+            <p className="mt-4 max-w-2xl text-base leading-relaxed text-white/90 sm:text-lg">
               {settings.tagline}. Customize every cup—low sugar, no sugar, ginger punch, or extra
               ice—straight on our counter tablet and hear your token called live when it&apos;s
               piping hot.
             </p>
 
             {/* Quick Interactive Chai Mood Preview */}
-            <div className="mt-6 rounded-2xl border border-[#F1D8D6] bg-white/85 p-3.5 shadow-xs backdrop-blur-xs sm:inline-flex sm:items-center sm:gap-3">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#C30B12]">
+            <div className="mt-6 rounded-2xl border border-white/20 bg-black/35 p-3.5 shadow-sm backdrop-blur-md sm:inline-flex sm:items-center sm:gap-3">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#FAC50F]">
                 Your Chai Style:
               </span>
               <div className="mt-2 flex flex-wrap gap-1.5 sm:mt-0">
@@ -206,8 +206,8 @@ export function WebsiteView({
                     onClick={() => setHeroNotePreview(mood)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
                       heroNotePreview === mood
-                        ? 'bg-[#C30B12] text-white'
-                        : 'bg-[#FFF8F6] text-[#5C3A3D] hover:bg-[#FFEBD2]'
+                        ? 'bg-[#C30B12] text-white ring-1 ring-[#FAC50F]'
+                        : 'bg-white/15 text-white/90 hover:bg-white/25'
                     }`}
                   >
                     {mood}
@@ -219,31 +219,31 @@ export function WebsiteView({
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <a
                 href="#live-menu"
-                className="inline-flex items-center gap-2 rounded-2xl bg-[#C30B12] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-red-950/15 transition hover:bg-[#9B080E]"
+                className="inline-flex items-center gap-2 rounded-2xl bg-[#C30B12] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-black/25 ring-1 ring-[#FAC50F]/40 transition hover:bg-[#9B080E]"
               >
                 <Flame className="h-4 w-4 text-[#FAC50F]" />
                 Explore Live Menu ({initialMenu.length} Items)
               </a>
               <Link
                 href="/kiosk"
-                className="inline-flex items-center gap-2 rounded-2xl border border-[#E6C2BF] bg-white/95 px-6 py-3.5 text-sm font-bold text-[#1B1112] shadow-xs transition hover:border-[#C30B12] hover:bg-[#FFF5F3]"
+                className="inline-flex items-center gap-2 rounded-2xl border border-white/30 bg-white/95 px-6 py-3.5 text-sm font-bold text-[#1B1112] shadow-lg transition hover:bg-[#FAC50F]"
               >
                 <Tablet className="h-4 w-4 text-[#C30B12]" />
                 Order Now ({heroNotePreview})
               </Link>
             </div>
 
-            <div className="mt-7 flex flex-wrap gap-6 text-xs font-medium text-[#6B4C4E] sm:text-sm">
+            <div className="mt-7 flex flex-wrap gap-6 text-xs font-medium text-white/85 sm:text-sm">
               <span className="flex items-center gap-1.5">
-                <Clock className="h-4 w-4 text-[#C30B12]" />
+                <Clock className="h-4 w-4 text-[#FAC50F]" />
                 {settings.openHours}
               </span>
               <span className="flex items-center gap-1.5">
-                <MapPin className="h-4 w-4 text-[#C30B12]" />
+                <MapPin className="h-4 w-4 text-[#FAC50F]" />
                 {settings.address}
               </span>
               <span className="flex items-center gap-1.5">
-                <Phone className="h-4 w-4 text-[#C30B12]" />
+                <Phone className="h-4 w-4 text-[#FAC50F]" />
                 {settings.phone}
               </span>
             </div>
@@ -251,7 +251,7 @@ export function WebsiteView({
 
           {/* Right Café Scene + Specials Board */}
           <div className="lg:col-span-5">
-            <div className="rounded-3xl border border-[#F1D8D6] bg-white/90 p-6 shadow-xl shadow-red-950/5 backdrop-blur-xs">
+            <div className="rounded-3xl border border-white/30 bg-white/92 p-6 text-[#1B1112] shadow-2xl backdrop-blur-md">
               <div className="flex items-center justify-between gap-4 border-b border-[#FFF1EE] pb-4">
                 <div>
                   <span className="text-xs font-bold uppercase tracking-widest text-[#C30B12]">
