@@ -1,0 +1,170 @@
+'use client';
+
+import { Printer, X } from 'lucide-react';
+import { formatDateTime, formatINR, type PublicShopSettings } from '@/lib/client-api';
+import type { Order } from '@/lib/types';
+
+export function ThermalReceiptModal({
+  order,
+  settings,
+  onClose,
+}: {
+  order: Order;
+  settings: PublicShopSettings;
+  onClose: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+      <div className="no-print flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+          <div>
+            <h3 className="font-bold text-stone-900">Tax Invoice / Bill Preview</h3>
+            <p className="text-xs text-stone-500">Order {order.id} • Ready for 58mm/80mm Print</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-xl p-2 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+            aria-label="Close receipt preview"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="overflow-y-auto bg-stone-100 p-5">
+          <div className="mx-auto w-[300px] rounded-xl border border-stone-200 bg-white p-5 font-mono text-xs text-stone-900 shadow-sm">
+            <ReceiptContent order={order} settings={settings} />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-stone-200 bg-stone-50 px-5 py-3.5">
+          <button
+            onClick={onClose}
+            className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
+          >
+            Close
+          </button>
+          <button
+            onClick={() => window.print()}
+            className="flex items-center gap-2 rounded-xl bg-[#2A1B12] px-4 py-2 text-sm font-semibold text-amber-200 hover:bg-[#3B261A]"
+          >
+            <Printer className="h-4 w-4" />
+            Print Receipt
+          </button>
+        </div>
+      </div>
+
+      {/* Hidden on screen, visible only when window.print() runs */}
+      <div className="print-only-receipt hidden">
+        <ReceiptContent order={order} settings={settings} />
+      </div>
+    </div>
+  );
+}
+
+function ReceiptContent({
+  order,
+  settings,
+}: {
+  order: Order;
+  settings: PublicShopSettings;
+}) {
+  return (
+    <div className="space-y-2.5 text-[11px] leading-relaxed">
+      <div className="text-center">
+        <div className="text-base font-bold tracking-wide">{settings.shopName}</div>
+        <div className="text-[10px] text-stone-600">{settings.address}</div>
+        <div className="text-[10px] text-stone-600">Ph: {settings.phone}</div>
+        {settings.gstin ? (
+          <div className="text-[10px] text-stone-600">GSTIN: {settings.gstin}</div>
+        ) : null}
+      </div>
+
+      <div className="border-t border-dashed border-stone-400 pt-2">
+        <div className="flex justify-between">
+          <span>Order ID:</span>
+          <span className="font-bold">{order.id}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>Date:</span>
+          <span>{formatDateTime(order.createdAt)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>Guest:</span>
+          <span>
+            {order.customerName} ({order.orderType === 'takeaway' ? 'Parcel' : 'Dine-in'})
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span>Payment:</span>
+          <span className="uppercase">
+            {order.paymentStatus === 'paid'
+              ? `PAID (${order.paymentMethod || 'CASH'})`
+              : 'UNPAID'}
+          </span>
+        </div>
+      </div>
+
+      <div className="border-t border-b border-dashed border-stone-400 py-2">
+        <div className="mb-1 flex justify-between font-bold">
+          <span>ITEM</span>
+          <span>AMT</span>
+        </div>
+        {order.items.map((item, idx) => (
+          <div key={`${item.menuItemId}-${idx}`} className="mb-1.5">
+            <div className="flex justify-between gap-2">
+              <span>
+                {item.qty} x {item.name}
+              </span>
+              <span className="shrink-0 font-semibold">
+                {formatINR(item.price * item.qty)}
+              </span>
+            </div>
+            {item.notes.length > 0 || item.customNote ? (
+              <div className="pl-3 text-[10px] text-stone-600">
+                Note: {[...item.notes, item.customNote].filter(Boolean).join(', ')}
+              </div>
+            ) : null}
+          </div>
+        ))}
+        {order.orderNote ? (
+          <div className="mt-1 border-t border-dotted border-stone-300 pt-1 text-[10px]">
+            Order Note: {order.orderNote}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="space-y-0.5">
+        <div className="flex justify-between">
+          <span>Subtotal</span>
+          <span>{formatINR(order.subtotal)}</span>
+        </div>
+        {order.discount > 0 ? (
+          <div className="flex justify-between">
+            <span>Discount</span>
+            <span>-{formatINR(order.discount)}</span>
+          </div>
+        ) : null}
+        {order.taxRate > 0 ? (
+          <div className="flex justify-between">
+            <span>GST ({order.taxRate}%)</span>
+            <span>{formatINR(order.taxAmount)}</span>
+          </div>
+        ) : null}
+        <div className="flex justify-between border-t border-dashed border-stone-400 pt-1 text-sm font-bold">
+          <span>TOTAL</span>
+          <span>{formatINR(order.total)}</span>
+        </div>
+      </div>
+
+      {settings.upiId ? (
+        <div className="border-t border-dashed border-stone-400 pt-2 text-center text-[10px]">
+          UPI: {settings.upiId}
+        </div>
+      ) : null}
+
+      <div className="pt-1 text-center text-[10px] text-stone-600">
+        Thank you for visiting {settings.shopName}!
+      </div>
+    </div>
+  );
+}

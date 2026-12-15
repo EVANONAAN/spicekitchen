@@ -1,0 +1,41 @@
+import { Suspense } from 'react';
+import { connection } from 'next/server';
+import { getSettings, listMenuItems } from '@/lib/db';
+import { WebsiteView } from '@/components/WebsiteView';
+
+async function LiveWebsiteContent() {
+  await connection();
+  const [menu, settings] = await Promise.all([listMenuItems(), getSettings()]);
+  const publicSettings = {
+    shopName: settings.shopName,
+    tagline: settings.tagline,
+    address: settings.address,
+    phone: settings.phone,
+    openHours: settings.openHours,
+    gstRate: settings.gstRate,
+    gstin: settings.gstin,
+    upiId: settings.upiId,
+    heroBanner: settings.heroBanner,
+    voiceEnabled: settings.voiceEnabled,
+    voiceTemplate: settings.voiceTemplate,
+    voiceRate: settings.voiceRate,
+    requirePin: settings.requirePin,
+    hasStaffPin: Boolean(settings.staffPin),
+  };
+
+  return <WebsiteView initialMenu={menu} settings={publicSettings} />;
+}
+
+export default function HomePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[#FAF6F0] text-sm font-semibold text-[#6E5C4E]">
+          Loading SPICE KITCHEN menu...
+        </div>
+      }
+    >
+      <LiveWebsiteContent />
+    </Suspense>
+  );
+}

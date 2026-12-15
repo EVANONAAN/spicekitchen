@@ -1,0 +1,73 @@
+import { NextResponse } from 'next/server';
+import { metric } from '@vercel/functions';
+import { listMenuItems, resetDemoMenu, upsertMenuItem } from '@/lib/db';
+import type { DietaryType } from '@/lib/types';
+
+export async function GET() {
+  try {
+    const items = await listMenuItems();
+    return NextResponse.json(
+      { items },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (error) {
+    console.error('GET /api/menu error:', error);
+    return NextResponse.json({ error: 'Failed to load menu' }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  const startedAt = performance.now();
+  try {
+    const body = (await req.json()) as {
+      action?: string;
+      id?: string;
+      section?: string;
+      name?: string;
+      price?: number;
+      dietary?: DietaryType;
+      isAddon?: boolean;
+      available?: boolean;
+      featured?: boolean;
+      verificationNote?: string | null;
+      verified?: boolean;
+      sortOrder?: number;
+    };
+
+    if (body.action === 'restore_seed') {
+      const items = await resetDemoMenu();
+      metric('menu.updated', 1, { outcome: 'success', action: 'restore_seed' });
+      return NextResponse.json({ items });
+    }
+
+    if (!body.name?.trim() || !body.section?.trim() || body.price === undefined) {
+      return NextResponse.json(
+        { error: 'name, section, and price are required' },
+        { status: 400 }
+      );
+    }
+
+    const item = await upsertMenuItem({
+      id: body.id,
+      name: body.name,
+      section: body.section,
+      price: Number(body.price),
+      dietary: body.dietary,
+      isAddon: body.isAddon,
+      available: body.available,
+      featured: body.featured,
+      verificationNote: body.verificationNote,
+      verified: body.verified,
+      sortOrder: body.sortOrder,
+    });
+
+    metric('menu.updated', 1, { outcome: 'success', action: 'upsert' });
+    return NextResponse.json({ item }, { status: 201 });
+  } catch (error) {
+    metric('menu.updated', 1, { outcome: 'error', action: 'upsert' });
+    console.error('POST /api/menu error:', error);
+    return NextResponse.json({ error: 'Failed to save menu item' }, { status: 500 });
+  } finally {
+    metric('menu.write_ms', Math.round(performance.now() - startedAt));
+  }
+}
