@@ -9,8 +9,10 @@ import {
   Download,
   Edit3,
   LayoutDashboard,
+  LogOut,
   Plus,
   Printer,
+  QrCode,
   ReceiptText,
   Save,
   Search,
@@ -18,16 +20,19 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Users,
   UtensilsCrossed,
   Volume2,
   X,
 } from 'lucide-react';
 import { AppNav } from '@/components/AppNav';
 import { DietaryDot } from '@/components/DietaryDot';
-import { PinGate } from '@/components/PinGate';
+import { logoutStaffSession, PinGate } from '@/components/PinGate';
+import { QrCodeBox } from '@/components/QrCodeBox';
 import { ThermalReceiptModal } from '@/components/ThermalReceipt';
 import {
   broadcastSync,
+  fetchCustomers,
   fetchHealth,
   fetchMenu,
   fetchOrders,
@@ -37,20 +42,48 @@ import {
   type PublicShopSettings,
 } from '@/lib/client-api';
 import { DEFAULT_SETTINGS, SECTION_ORDER } from '@/lib/menu-seed';
-import type { DietaryType, MenuItem, Order, StoreHealth } from '@/lib/types';
+import type {
+  CustomerLoyalty,
+  DietaryType,
+  MenuItem,
+  Order,
+  StoreHealth,
+  VoiceLocale,
+} from '@/lib/types';
 import { announceOrderReady, unlockAudio } from '@/lib/voice';
 
-type AdminTab = 'overview' | 'menu' | 'orders' | 'settings';
+type AdminTab = 'overview' | 'menu' | 'orders' | 'loyalty' | 'settings';
+type DateRangePreset = 'today' | 'yesterday' | '7d' | 'all' | 'custom';
+
+function toLocalYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 export default function AdminPage() {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [customers, setCustomers] = useState<CustomerLoyalty[]>([]);
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [health, setHealth] = useState<StoreHealth | null>(null);
-  const [todayStr, setTodayStr] = useState('');
+  const [todayYmd, setTodayYmd] = useState('');
+  const [yesterdayYmd, setYesterdayYmd] = useState('');
+  const [sevenDaysAgoMs, setSevenDaysAgoMs] = useState(0);
+  const [originUrl, setOriginUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState('');
+
+  // Date filter
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('today');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+
+  // Z-Report cash drawer inputs
+  const [openingFloat, setOpeningFloat] = useState('500');
+  const [actualDrawerCash, setActualDrawerCash] = useState('');
 
   // Menu manager state
   const [menuSearch, setMenuSearch] = useState('');
@@ -62,10 +95,11 @@ export default function AdminPage() {
   const [orderSearch, setOrderSearch] = useState('');
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
 
-  // Settings form state
+  // Settings & QR Poster state
   const [settingsForm, setSettingsForm] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [newPin, setNewPin] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [qrPosterLabel, setQrPosterLabel] = useState('Table 1');
 
   function showToast(msg: string) {
     setToast(msg);
@@ -76,44 +110,80 @@ export default function AdminPage() {
     try {
       const [m, o, s, h] = await Promise.all([
         fetchMenu(),
-        fetchOrders(500),
+        fetchOrders(500, 'all'),
         fetchSettings(),
         fetchHealth(),
       ]);
+      const c = await fetchCustomers().catch(() => []);
       setMenu(m);
       setOrders(o);
+      setCustomers(c);
       setSettings(s);
       setSettingsForm(s);
       setHealth(h);
-      setTodayStr(new Date().toDateString());
+
+      const now = new Date();
+      const yest = new Date(now.getTime() - 86400000);
+      setTodayYmd(toLocalYmd(now));
+      setYesterdayYmd(toLocalYmd(yest));
+      setSevenDaysAgoMs(now.getTime() - 7 * 86400000);
+      if (typeof window !== 'undefined') {
+        setOriginUrl(window.location.origin);
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    const t = setTimeout(() => {
+      void loadAll();
+    }, 0);
+    return () => clearTimeout(t);
   }, [loadAll]);
 
-  // Analytics
+  const dateFilteredOrders = useMemo(() => {
+    if (datePreset === 'all') return orders;
+    return orders.filter((o) => {
+      const d = new Date(o.createdAt);
+      const ymd = toLocalYmd(d);
+      if (datePreset === 'today') return todayYmd ? ymd === todayYmd : true;
+      if (datePreset === 'yesterday') return yesterdayYmd ? ymd === yesterdayYmd : false;
+      if (datePreset === '7d') return sevenDaysAgoMs ? d.getTime() >= sevenDaysAgoMs : true;
+      if (datePreset === 'custom') {
+        if (customStart && ymd < customStart) return false;
+        if (customEnd && ymd > customEnd) return false;
+        return true;
+      }
+      return true;
+    });
+  }, [orders, datePreset, todayYmd, yesterdayYmd, sevenDaysAgoMs, customStart, customEnd]);
+
+  // Analytics & Z-Report
   const analytics = useMemo(() => {
-    const validOrders = orders.filter((o) => o.status !== 'cancelled');
-    const todayOrders = todayStr
-      ? validOrders.filter((o) => new Date(o.createdAt).toDateString() === todayStr)
-      : [];
+    const validOrders = dateFilteredOrders.filter((o) => o.status !== 'cancelled');
+    const cancelledOrders = dateFilteredOrders.filter((o) => o.status === 'cancelled');
 
     const totalRevenue = validOrders.reduce((s, o) => s + o.total, 0);
-    const todayRevenue = todayOrders.reduce((s, o) => s + o.total, 0);
+    const totalDiscounts = validOrders.reduce((s, o) => s + o.discount, 0);
     const paidOrders = validOrders.filter((o) => o.paymentStatus === 'paid');
-    const upiTotal = paidOrders
-      .filter((o) => o.paymentMethod === 'upi')
-      .reduce((s, o) => s + o.total, 0);
-    const cashTotal = paidOrders
-      .filter((o) => o.paymentMethod === 'cash')
-      .reduce((s, o) => s + o.total, 0);
-    const cardTotal = paidOrders
-      .filter((o) => o.paymentMethod === 'card')
-      .reduce((s, o) => s + o.total, 0);
+
+    let cashTotal = 0;
+    let upiTotal = 0;
+    let cardTotal = 0;
+    for (const o of paidOrders) {
+      if (o.paymentMethod === 'split' && o.paymentSplit) {
+        cashTotal += o.paymentSplit.cash;
+        upiTotal += o.paymentSplit.upi;
+        cardTotal += o.paymentSplit.card;
+      } else if (o.paymentMethod === 'cash') {
+        cashTotal += o.total;
+      } else if (o.paymentMethod === 'upi') {
+        upiTotal += o.total;
+      } else if (o.paymentMethod === 'card') {
+        cardTotal += o.total;
+      }
+    }
 
     const itemCounts = new Map<string, { name: string; qty: number; revenue: number }>();
     for (const o of validOrders) {
@@ -126,18 +196,29 @@ export default function AdminPage() {
     }
     const topItems = [...itemCounts.values()].sort((a, b) => b.qty - a.qty).slice(0, 6);
 
+    const floatNum = Number(openingFloat) || 0;
+    const expectedCash = floatNum + cashTotal;
+    const actualNum = actualDrawerCash.trim() !== '' ? Number(actualDrawerCash) : null;
+    const cashVariance = actualNum !== null ? actualNum - expectedCash : null;
+
     return {
       totalOrders: validOrders.length,
-      todayOrders: todayOrders.length,
+      cancelledCount: cancelledOrders.length,
+      cancelledValue: cancelledOrders.reduce((s, o) => s + o.total, 0),
       totalRevenue,
-      todayRevenue,
+      totalDiscounts,
       avgOrderValue: validOrders.length > 0 ? totalRevenue / validOrders.length : 0,
       upiTotal,
       cashTotal,
       cardTotal,
+      unpaidTotal: validOrders
+        .filter((o) => o.paymentStatus !== 'paid')
+        .reduce((s, o) => s + o.total, 0),
+      expectedCash,
+      cashVariance,
       topItems,
     };
-  }, [orders, todayStr]);
+  }, [dateFilteredOrders, openingFloat, actualDrawerCash]);
 
   const unverifiedCount = useMemo(() => menu.filter((m) => !m.verified).length, [menu]);
 
@@ -165,14 +246,15 @@ export default function AdminPage() {
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
-    if (!q) return orders;
-    return orders.filter(
+    if (!q) return dateFilteredOrders;
+    return dateFilteredOrders.filter(
       (o) =>
         o.id.toLowerCase().includes(q) ||
+        String(o.tokenNumber).includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
         o.items.some((i) => i.name.toLowerCase().includes(q))
     );
-  }, [orders, orderSearch]);
+  }, [dateFilteredOrders, orderSearch]);
 
   async function quickPatchMenuItem(id: string, patch: Partial<MenuItem>) {
     const res = await fetch(`/api/menu/${encodeURIComponent(id)}`, {
@@ -186,8 +268,29 @@ export default function AdminPage() {
     broadcastSync('menu');
   }
 
+  async function toggleSectionStock(section: string, available: boolean) {
+    const res = await fetch('/api/menu', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'set_section_availability',
+        section,
+        available,
+      }),
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { items: MenuItem[] };
+    setMenu(data.items);
+    broadcastSync('menu');
+    showToast(`${section} marked ${available ? 'In Stock' : 'Sold Out'}`);
+  }
+
   async function saveMenuModal() {
-    if (!editingItem?.name?.trim() || !editingItem?.section?.trim() || editingItem.price === undefined) {
+    if (
+      !editingItem?.name?.trim() ||
+      !editingItem?.section?.trim() ||
+      editingItem.price === undefined
+    ) {
       return;
     }
     if (editingItem.id) {
@@ -234,6 +337,7 @@ export default function AdminPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         customerName: 'Ananya',
+        customerPhone: '9876543210',
         orderType: 'dine-in',
         source: 'kiosk',
         items: sample1Items.map((m) => ({
@@ -326,11 +430,13 @@ export default function AdminPage() {
   function exportOrdersCsv() {
     const rows = [
       [
+        'Token',
         'Order ID',
         'Date',
         'Source',
         'Type',
         'Customer',
+        'Phone',
         'Items',
         'Subtotal',
         'Discount',
@@ -340,18 +446,18 @@ export default function AdminPage() {
         'Payment Status',
         'Payment Mode',
       ],
-      ...orders.map((o) => [
+      ...filteredOrders.map((o) => [
+        String(o.tokenNumber),
         o.id,
         formatDateTime(o.createdAt),
         o.source,
         o.orderType,
         o.customerName,
+        o.customerPhone ?? '',
         o.items
           .map(
             (i) =>
-              `${i.qty}x ${i.name}${
-                i.notes.length > 0 ? ` [${i.notes.join('; ')}]` : ''
-              }`
+              `${i.qty}x ${i.name}${i.notes.length > 0 ? ` [${i.notes.join('; ')}]` : ''}`
           )
           .join(' | '),
         String(o.subtotal),
@@ -363,8 +469,27 @@ export default function AdminPage() {
         o.paymentMethod ?? '',
       ]),
     ];
-    downloadCsv('spice-kitchen-sales.csv', rows);
+    downloadCsv(`spice-kitchen-sales-${datePreset}.csv`, rows);
   }
+
+  function exportCustomersCsv() {
+    const rows = [
+      ['Phone', 'Name', 'Visits', 'Loyalty Stamps (of 10)', 'Total Spent (₹)', 'Last Visit'],
+      ...customers.map((c) => [
+        c.phone,
+        c.name,
+        String(c.visits),
+        String(c.visits % 10),
+        String(c.totalSpent),
+        formatDateTime(c.lastVisitAt),
+      ]),
+    ];
+    downloadCsv('spice-kitchen-customers-loyalty.csv', rows);
+  }
+
+  const qrPosterUrl = originUrl
+    ? `${originUrl}/kiosk?table=${encodeURIComponent(qrPosterLabel.trim() || 'Counter')}`
+    : '';
 
   return (
     <div className="min-h-screen bg-[#FFF8F6]">
@@ -382,34 +507,98 @@ export default function AdminPage() {
                 </h1>
               </div>
               <p className="mt-0.5 text-xs text-[#6B4C4E]">
-                One control center managing your Website, Counter Tablet, and Billing Software.
+                One control center managing your Website, Counter Tablet, Billing POS, and Loyalty.
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 rounded-2xl bg-[#FFF1EE] p-1">
-              {(
-                [
-                  ['overview', 'Overview', BarChart3],
-                  ['menu', `Menu (${menu.length})`, UtensilsCrossed],
-                  ['orders', `Bills (${orders.length})`, ReceiptText],
-                  ['settings', 'Settings & Voice', Settings],
-                ] as const
-              ).map(([id, label, Icon]) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap gap-1 rounded-2xl bg-[#FFF1EE] p-1">
+                {(
+                  [
+                    ['overview', 'Overview & Z-Report', BarChart3],
+                    ['menu', `Menu (${menu.length})`, UtensilsCrossed],
+                    ['orders', `Bills (${filteredOrders.length})`, ReceiptText],
+                    ['loyalty', `Loyalty (${customers.length})`, Users],
+                    ['settings', 'Settings & QR', Settings],
+                  ] as const
+                ).map(([id, label, Icon]) => (
+                  <button
+                    key={id}
+                    onClick={() => setTab(id)}
+                    className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                      tab === id
+                        ? 'bg-[#C30B12] text-white'
+                        : 'text-[#5C3A3D] hover:text-[#1B1112]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {settings.requirePin ? (
                 <button
-                  key={id}
-                  onClick={() => setTab(id)}
-                  className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                    tab === id
-                      ? 'bg-[#C30B12] text-white'
-                      : 'text-[#5C3A3D] hover:text-[#1B1112]'
-                  }`}
+                  onClick={() => {
+                    void logoutStaffSession().then(() => window.location.reload());
+                  }}
+                  className="flex items-center gap-1 rounded-xl border border-[#ECCACA] bg-white px-3 py-2 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE]"
+                  title="Lock staff session"
                 >
-                  <Icon className="h-4 w-4" />
-                  {label}
+                  <LogOut className="h-3.5 w-3.5" />
+                  Lock
                 </button>
-              ))}
+              ) : null}
             </div>
           </div>
+
+          {/* Date Range Bar (visible on Overview & Orders) */}
+          {!loading && (tab === 'overview' || tab === 'orders') ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F1D8D6] bg-white px-4 py-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-xs font-bold uppercase text-[#6B4C4E]">Period:</span>
+                {(
+                  [
+                    ['today', 'Today'],
+                    ['yesterday', 'Yesterday'],
+                    ['7d', 'Last 7 Days'],
+                    ['all', 'All Time'],
+                    ['custom', 'Custom'],
+                  ] as const
+                ).map(([preset, label]) => (
+                  <button
+                    key={preset}
+                    onClick={() => setDatePreset(preset)}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      datePreset === preset
+                        ? 'bg-[#C30B12] text-white'
+                        : 'bg-[#FFF8F6] text-[#5C3A3D] hover:bg-[#FFF1EE]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {datePreset === 'custom' ? (
+                <div className="flex items-center gap-2 text-xs">
+                  <input
+                    type="date"
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    className="rounded-lg border border-[#ECCACA] px-2.5 py-1"
+                  />
+                  <span>to</span>
+                  <input
+                    type="date"
+                    value={customEnd}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    className="rounded-lg border border-[#ECCACA] px-2.5 py-1"
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           {toast ? (
             <div className="mt-4 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-900">
@@ -421,22 +610,20 @@ export default function AdminPage() {
             <div className="mt-6 h-64 animate-pulse rounded-3xl border border-[#F1D8D6] bg-white" />
           ) : null}
 
-          {/* OVERVIEW TAB */}
+          {/* OVERVIEW & Z-REPORT TAB */}
           {!loading && tab === 'overview' ? (
             <div className="mt-6 space-y-6">
-              {/* Photo verification alert */}
               {unverifiedCount > 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#F7941D]/55 bg-[#FFF7E8] p-5">
                   <div className="flex items-start gap-3">
                     <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#C30B12]" />
                     <div>
                       <div className="text-sm font-bold text-[#5C1A00]">
-                        {unverifiedCount} Menu Items From Your Photo Extraction Need Owner
-                        Verification
+                        {unverifiedCount} Menu Items From Photo Extraction Need Owner Verification
                       </div>
                       <p className="mt-0.5 text-xs text-[#6B2D00]">
                         Items with glare or smudged prices (e.g., Butter Toast, Lemon Soda, Paneer
-                        Rolls) are flagged so you can verify them with the shop owner.
+                        Rolls) are flagged for confirmation with the shop owner.
                       </p>
                     </div>
                   </div>
@@ -452,33 +639,21 @@ export default function AdminPage() {
                 </div>
               ) : null}
 
-              {/* KPI Cards */}
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
-                    Today&apos;s Sales
-                  </div>
-                  <div className="mt-2 font-mono text-3xl font-bold text-[#1B1112]">
-                    {formatINR(analytics.todayRevenue)}
-                  </div>
-                  <div className="mt-1 text-xs text-[#6B4C4E]">
-                    {analytics.todayOrders} orders today
-                  </div>
-                </div>
-                <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
-                  <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
-                    Total Revenue
+                    Period Revenue
                   </div>
                   <div className="mt-2 font-mono text-3xl font-bold text-[#1B1112]">
                     {formatINR(analytics.totalRevenue)}
                   </div>
                   <div className="mt-1 text-xs text-[#6B4C4E]">
-                    Avg bill: {formatINR(analytics.avgOrderValue)}
+                    {analytics.totalOrders} orders &bull; Avg {formatINR(analytics.avgOrderValue)}
                   </div>
                 </div>
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
-                    Payment Split
+                    Payment Breakdown
                   </div>
                   <div className="mt-2 space-y-1 text-xs font-semibold text-[#1B1112]">
                     <div className="flex justify-between">
@@ -497,90 +672,180 @@ export default function AdminPage() {
                 </div>
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
-                    Menu Catalog
+                    Pending / Cancelled
+                  </div>
+                  <div className="mt-2 space-y-1 text-xs font-semibold text-[#1B1112]">
+                    <div className="flex justify-between">
+                      <span>Unpaid Bills</span>
+                      <span className="font-mono text-[#C30B12]">
+                        {formatINR(analytics.unpaidTotal)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Discounts Given</span>
+                      <span className="font-mono">{formatINR(analytics.totalDiscounts)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Cancelled ({analytics.cancelledCount})</span>
+                      <span className="font-mono">{formatINR(analytics.cancelledValue)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
+                    Menu &amp; Loyalty
                   </div>
                   <div className="mt-2 font-mono text-3xl font-bold text-[#1B1112]">
                     {menu.length}
                   </div>
                   <div className="mt-1 text-xs text-[#6B4C4E]">
-                    {menu.filter((m) => m.available).length} active &bull;{' '}
-                    {menu.filter((m) => !m.available).length} sold out
+                    {menu.filter((m) => m.available).length} in stock &bull; {customers.length}{' '}
+                    loyalty guests
                   </div>
                 </div>
               </div>
 
               <div className="grid gap-6 lg:grid-cols-12">
-                {/* Top Selling Items */}
-                <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6 lg:col-span-6">
-                  <h2 className="font-display text-xl font-bold text-[#1B1112]">
-                    Top Selling Items
-                  </h2>
-                  {analytics.topItems.length === 0 ? (
-                    <div className="mt-4 rounded-2xl bg-[#FFF8F6] p-6 text-center text-xs text-[#6B4C4E]">
-                      No orders yet. Place an order on the Counter Tablet or click &ldquo;Load Demo
-                      Orders&rdquo; to preview reports.
-                    </div>
-                  ) : (
-                    <div className="mt-4 space-y-2.5">
-                      {analytics.topItems.map((item) => (
-                        <div
-                          key={item.name}
-                          className="flex items-center justify-between rounded-2xl bg-[#FFF8F6] px-4 py-3 text-sm"
-                        >
-                          <span className="font-bold text-[#1B1112]">{item.name}</span>
-                          <div className="flex items-center gap-4 font-mono text-xs">
-                            <span className="rounded-lg bg-[#FFEBD2] px-2 py-0.5 font-bold text-[#5C1A00]">
-                              {item.qty} sold
-                            </span>
-                            <span className="font-bold text-[#C30B12]">
-                              {formatINR(item.revenue)}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Vercel Deployment & Database Card */}
+                {/* Z-Report Cash Drawer Reconciliation */}
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6 lg:col-span-6">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Database className="h-5 w-5 text-[#C30B12]" />
-                      <h2 className="font-display text-xl font-bold text-[#1B1112]">
-                        Storage &amp; Vercel Sync Status
-                      </h2>
-                    </div>
-                    <span
-                      className={`rounded-full px-3 py-1 text-[11px] font-bold ${
-                        health?.databaseConfigured
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : 'bg-[#FFEBD2] text-[#8F2800]'
-                      }`}
+                    <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                      Shift Closing (Z-Report)
+                    </h2>
+                    <button
+                      onClick={() => window.print()}
+                      className="flex items-center gap-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-1.5 text-xs font-bold text-[#1B1112] hover:bg-[#FFF1EE]"
                     >
-                      {health?.databaseConfigured ? 'Neon Postgres Connected' : 'Local Dev Store'}
-                    </span>
+                      <Printer className="h-3.5 w-3.5" />
+                      Print Report
+                    </button>
                   </div>
-                  <p className="mt-3 text-xs leading-relaxed text-[#6B4C4E]">
-                    {health?.databaseConfigured
-                      ? 'Your Neon Postgres database is active. Counter Tablet, Kitchen POS, Website, and Admin stay synced across all shop devices.'
-                      : 'Running on local JSON storage for fast local testing. When you push to GitHub and deploy to Vercel, add Neon Postgres from Vercel Storage Marketplace so your Counter Tablet and Kitchen PC share live orders.'}
-                  </p>
-                  <div className="mt-5 flex flex-wrap gap-2">
-                    <button
-                      onClick={() => void seedSampleOrders()}
-                      className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#9B080E]"
-                    >
-                      <Sparkles className="h-4 w-4 text-[#FAC50F]" />
-                      Load Sample Demo Orders
-                    </button>
-                    <button
-                      onClick={exportMenuCsv}
-                      className="flex items-center gap-1.5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-4 py-2.5 text-xs font-bold text-[#1B1112] hover:bg-[#FFF7E8]"
-                    >
-                      <Download className="h-4 w-4" />
-                      Export Menu CSV
-                    </button>
+
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-[#6B4C4E]">
+                        Opening Cash Float (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={openingFloat}
+                        onChange={(e) => setOpeningFloat(e.target.value)}
+                        className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#6B4C4E]">
+                        Actual Cash Counted (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={actualDrawerCash}
+                        onChange={(e) => setActualDrawerCash(e.target.value)}
+                        placeholder="Count drawer..."
+                        className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-4 space-y-2 rounded-2xl bg-[#FFF8F6] p-4 text-xs">
+                    <div className="flex justify-between">
+                      <span>Expected Cash in Drawer (Float + Cash Sales)</span>
+                      <span className="font-mono font-bold text-[#1B1112]">
+                        {formatINR(analytics.expectedCash)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Digital Collected (UPI + Card)</span>
+                      <span className="font-mono font-bold text-emerald-800">
+                        {formatINR(analytics.upiTotal + analytics.cardTotal)}
+                      </span>
+                    </div>
+                    {analytics.cashVariance !== null ? (
+                      <div className="flex justify-between border-t border-[#F1D8D6] pt-2 text-sm font-bold">
+                        <span>Drawer Variance</span>
+                        <span
+                          className={`font-mono ${
+                            Math.abs(analytics.cashVariance) < 1
+                              ? 'text-emerald-700'
+                              : 'text-[#C30B12]'
+                          }`}
+                        >
+                          {analytics.cashVariance >= 0 ? '+' : ''}
+                          {formatINR(analytics.cashVariance)}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Top Selling & Storage Status */}
+                <div className="space-y-6 lg:col-span-6">
+                  <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                    <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                      Top Selling Items
+                    </h2>
+                    {analytics.topItems.length === 0 ? (
+                      <div className="mt-4 rounded-2xl bg-[#FFF8F6] p-5 text-center text-xs text-[#6B4C4E]">
+                        No orders in this date period yet.
+                      </div>
+                    ) : (
+                      <div className="mt-3 space-y-2">
+                        {analytics.topItems.map((item) => (
+                          <div
+                            key={item.name}
+                            className="flex items-center justify-between rounded-2xl bg-[#FFF8F6] px-4 py-2.5 text-sm"
+                          >
+                            <span className="font-bold text-[#1B1112]">{item.name}</span>
+                            <div className="flex items-center gap-3 font-mono text-xs">
+                              <span className="rounded-lg bg-[#FFEBD2] px-2 py-0.5 font-bold text-[#5C1A00]">
+                                {item.qty} sold
+                              </span>
+                              <span className="font-bold text-[#C30B12]">
+                                {formatINR(item.revenue)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Database className="h-4 w-4 text-[#C30B12]" />
+                        <span className="text-sm font-bold text-[#1B1112]">
+                          Database Sync Status
+                        </span>
+                      </div>
+                      <span
+                        className={`rounded-full px-3 py-0.5 text-[11px] font-bold ${
+                          health?.databaseConfigured
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-[#FFEBD2] text-[#8F2800]'
+                        }`}
+                      >
+                        {health?.databaseConfigured ? 'Neon Postgres Connected' : 'Local Dev Store'}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        onClick={() => void seedSampleOrders()}
+                        className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-[#FAC50F]" />
+                        Load Sample Demo Orders
+                      </button>
+                      <button
+                        onClick={exportMenuCsv}
+                        className="flex items-center gap-1.5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-4 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF1EE]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Export Menu CSV
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -614,6 +879,22 @@ export default function AdminPage() {
                       </option>
                     ))}
                   </select>
+                  {menuSection !== 'All' ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => void toggleSectionStock(menuSection, true)}
+                        className="rounded-xl bg-emerald-100 px-2.5 py-2 text-[11px] font-bold text-emerald-900 hover:bg-emerald-200"
+                      >
+                        Section In Stock
+                      </button>
+                      <button
+                        onClick={() => void toggleSectionStock(menuSection, false)}
+                        className="rounded-xl bg-rose-100 px-2.5 py-2 text-[11px] font-bold text-rose-800 hover:bg-rose-200"
+                      >
+                        Section Sold Out
+                      </button>
+                    </div>
+                  ) : null}
                   <button
                     onClick={() =>
                       setMenuFlagFilter((f) => (f === 'unverified' ? 'all' : 'unverified'))
@@ -788,7 +1069,7 @@ export default function AdminPage() {
                     type="text"
                     value={orderSearch}
                     onChange={(e) => setOrderSearch(e.target.value)}
-                    placeholder="Search Order ID, Guest, Item..."
+                    placeholder="Search Token, Order ID, Guest, Item..."
                     className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] py-2 pr-3 pl-9 text-xs outline-none focus:border-[#C30B12]"
                   />
                 </div>
@@ -797,7 +1078,7 @@ export default function AdminPage() {
                   className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
                 >
                   <Download className="h-4 w-4" />
-                  Export Sales CSV (Excel)
+                  Export Period CSV (Excel)
                 </button>
               </div>
 
@@ -805,7 +1086,7 @@ export default function AdminPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-[#FFF1EE] bg-[#FFF8F6] text-[11px] font-bold uppercase tracking-wider text-[#6B4C4E]">
                     <tr>
-                      <th className="px-4 py-3">Order ID &amp; Date</th>
+                      <th className="px-4 py-3">Token &amp; Date</th>
                       <th className="px-4 py-3">Guest / Source</th>
                       <th className="px-4 py-3">Items &amp; Notes</th>
                       <th className="px-4 py-3">Total</th>
@@ -817,20 +1098,25 @@ export default function AdminPage() {
                     {filteredOrders.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="px-4 py-10 text-center text-[#6B4C4E]">
-                          No orders recorded yet.
+                          No orders recorded in this period.
                         </td>
                       </tr>
                     ) : (
                       filteredOrders.map((o) => (
                         <tr key={o.id} className="hover:bg-[#FFF8F6]/50">
                           <td className="px-4 py-3">
-                            <div className="font-mono font-bold text-[#1B1112]">{o.id}</div>
+                            <div className="font-mono font-bold text-[#1B1112]">
+                              #{o.tokenNumber} &bull; {o.id}
+                            </div>
                             <div className="text-[11px] text-[#916E71]">
                               {formatDateTime(o.createdAt)}
                             </div>
                           </td>
                           <td className="px-4 py-3">
-                            <div className="font-semibold text-[#1B1112]">{o.customerName}</div>
+                            <div className="font-semibold text-[#1B1112]">
+                              {o.customerName}
+                              {o.tableLabel ? ` (${o.tableLabel})` : ''}
+                            </div>
                             <div className="text-[11px] uppercase text-[#916E71]">
                               {o.source} &bull; {o.orderType}
                             </div>
@@ -882,7 +1168,75 @@ export default function AdminPage() {
             </div>
           ) : null}
 
-          {/* SETTINGS & VOICE TAB */}
+          {/* CUSTOMERS & LOYALTY TAB */}
+          {!loading && tab === 'loyalty' ? (
+            <div className="mt-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#F1D8D6] bg-white p-5">
+                <div>
+                  <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                    Customer Loyalty &amp; WhatsApp List
+                  </h2>
+                  <p className="text-xs text-[#6B4C4E]">
+                    Walk-in guests who entered their mobile on the counter tablet (10th Masala Tea
+                    Free reward).
+                  </p>
+                </div>
+                <button
+                  onClick={exportCustomersCsv}
+                  className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
+                >
+                  <Download className="h-4 w-4" />
+                  Export Customers CSV
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-3xl border border-[#F1D8D6] bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#FFF1EE] bg-[#FFF8F6] text-[11px] font-bold uppercase tracking-wider text-[#6B4C4E]">
+                    <tr>
+                      <th className="px-4 py-3">Mobile</th>
+                      <th className="px-4 py-3">Guest Name</th>
+                      <th className="px-4 py-3">Visits / Stamp Card</th>
+                      <th className="px-4 py-3">Total Spent</th>
+                      <th className="px-4 py-3">Last Visit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F9E4E2]">
+                    {customers.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-[#6B4C4E]">
+                          No loyalty numbers captured yet. Customers can enter their phone on{' '}
+                          <code>/kiosk</code>.
+                        </td>
+                      </tr>
+                    ) : (
+                      customers.map((c) => (
+                        <tr key={c.phone} className="hover:bg-[#FFF8F6]/50">
+                          <td className="px-4 py-3 font-mono font-bold text-[#1B1112]">
+                            {c.phone}
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-[#1B1112]">{c.name}</td>
+                          <td className="px-4 py-3">
+                            <span className="rounded-lg bg-[#FFEBD2] px-2.5 py-1 font-mono font-bold text-[#8F2800]">
+                              {c.visits} visits ({c.visits % 10}/10 stamps)
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-mono font-bold text-[#C30B12]">
+                            {formatINR(c.totalSpent)}
+                          </td>
+                          <td className="px-4 py-3 text-[#6B4C4E]">
+                            {formatDateTime(c.lastVisitAt)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+
+          {/* SETTINGS, VOICE & QR POSTERS TAB */}
           {!loading && tab === 'settings' ? (
             <div className="mt-6 grid gap-6 lg:grid-cols-12">
               <div className="space-y-5 rounded-3xl border border-[#F1D8D6] bg-white p-6 lg:col-span-7">
@@ -987,13 +1341,41 @@ export default function AdminPage() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-[#6B4C4E]">UPI ID on Bill</label>
+                    <label className="text-xs font-bold text-[#6B4C4E]">UPI ID (Dynamic QR)</label>
                     <input
                       type="text"
                       value={settingsForm.upiId}
                       onChange={(e) => setSettingsForm({ ...settingsForm, upiId: e.target.value })}
                       className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#C30B12]"
                     />
+                  </div>
+                </div>
+
+                {/* Printable Table / Counter QR Poster Generator */}
+                <div className="rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] p-4">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[#1B1112]">
+                    <QrCode className="h-4 w-4 text-[#C30B12]" />
+                    Table / Counter QR Ordering Poster
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-4">
+                    <div className="flex-1 space-y-2">
+                      <label className="text-[11px] font-bold text-[#6B4C4E]">
+                        Counter or Table Name
+                      </label>
+                      <input
+                        type="text"
+                        value={qrPosterLabel}
+                        onChange={(e) => setQrPosterLabel(e.target.value)}
+                        placeholder="e.g. Table 1, Counter"
+                        className="w-full rounded-xl border border-[#ECCACA] bg-white px-3 py-2 text-xs font-semibold"
+                      />
+                      <p className="font-mono text-[10px] break-all text-[#6B4C4E]">
+                        {qrPosterUrl}
+                      </p>
+                    </div>
+                    {qrPosterUrl ? (
+                      <QrCodeBox value={qrPosterUrl} size={110} alt="Table Order QR" />
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -1016,8 +1398,26 @@ export default function AdminPage() {
                   </div>
 
                   <div>
+                    <label className="text-xs font-bold text-[#6B4C4E]">Voice Language</label>
+                    <select
+                      value={settingsForm.voiceLocale}
+                      onChange={(e) =>
+                        setSettingsForm({
+                          ...settingsForm,
+                          voiceLocale: e.target.value as VoiceLocale,
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-xs font-bold outline-none"
+                    >
+                      <option value="en-IN">English (India - en-IN)</option>
+                      <option value="ta-IN">Tamil (India - ta-IN)</option>
+                      <option value="hi-IN">Hindi (India - hi-IN)</option>
+                    </select>
+                  </div>
+
+                  <div>
                     <label className="text-xs font-bold text-[#6B4C4E]">
-                      Announcement Script (uses {'{orderId}'} and {'{customerName}'})
+                      Announcement Script ({'{token}'}, {'{orderId}'}, {'{customerName}'})
                     </label>
                     <textarea
                       rows={3}
@@ -1051,12 +1451,13 @@ export default function AdminPage() {
                     onClick={() => {
                       unlockAudio();
                       announceOrderReady(
-                        { id: 'SK-104', tokenNumber: 104, customerName: 'Rahul' },
+                        { id: 'SK-20261216-014', tokenNumber: 14, customerName: 'Rahul' },
                         settingsForm.voiceTemplate,
-                        settingsForm.voiceRate
+                        settingsForm.voiceRate,
+                        settingsForm.voiceLocale
                       );
                     }}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#F7941D] bg-[#FFF7E8] py-2.5 text-xs font-bold text-[#5C1A00] hover:bg-[#FFEBD2]"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#F7941D] bg-[#FFF7E8] py-2.5 text-xs font-bold text-[#5C1A00] hover:bg-[#FFE5B4]"
                   >
                     <Volume2 className="h-4 w-4" />
                     Test Counter Voice Alert
@@ -1070,7 +1471,7 @@ export default function AdminPage() {
                         Staff PIN Protection
                       </h2>
                       <p className="text-[11px] text-[#6B4C4E]">
-                        Require PIN on Billing POS &amp; Admin Panel
+                        HttpOnly session cookie + PIN gate on POS &amp; Admin
                       </p>
                     </div>
                     <input

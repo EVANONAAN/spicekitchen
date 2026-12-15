@@ -3,6 +3,7 @@ import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
 import { createSeedMenu, DEFAULT_SETTINGS } from './menu-seed';
 import type {
+  CustomerLoyalty,
   MenuItem,
   Order,
   OrderItem,
@@ -10,6 +11,7 @@ import type {
   OrderStatus,
   OrderType,
   PaymentMethod,
+  PaymentSplit,
   PaymentStatus,
   ShopSettings,
   StoreHealth,
@@ -35,72 +37,129 @@ function getSql(): SqlTag {
   return _sql;
 }
 
+function getShopDayKey(): string {
+  // Format YYYYMMDD in Asia/Kolkata so daily tokens reset at midnight IST
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${y}${m}${d}`;
+}
+
+export function normalizeIndianPhone(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 10) return digits;
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return null;
+}
+
+async function runDdlSafe(fn: () => Promise<unknown>) {
+  try {
+    await fn();
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    // Ignore concurrent DDL duplicate-object race codes in serverless cold starts
+    if (code === '42P07' || code === '23505' || code === '42701') return;
+    throw err;
+  }
+}
+
 async function ensurePgSchema(): Promise<void> {
   if (_pgInitPromise) return _pgInitPromise;
 
   _pgInitPromise = (async () => {
     const sql = getSql();
 
-    await sql`
-      CREATE TABLE IF NOT EXISTS sk_menu_items (
-        id TEXT PRIMARY KEY,
-        section TEXT NOT NULL,
-        name TEXT NOT NULL,
-        price INTEGER NOT NULL,
-        dietary TEXT NOT NULL DEFAULT 'veg',
-        is_addon BOOLEAN NOT NULL DEFAULT FALSE,
-        available BOOLEAN NOT NULL DEFAULT TRUE,
-        featured BOOLEAN NOT NULL DEFAULT FALSE,
-        verification_note TEXT,
-        verified BOOLEAN NOT NULL DEFAULT TRUE,
-        sort_order INTEGER NOT NULL DEFAULT 0
-      )
-    `;
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_menu_items (
+          id TEXT PRIMARY KEY,
+          section TEXT NOT NULL,
+          name TEXT NOT NULL,
+          price INTEGER NOT NULL,
+          dietary TEXT NOT NULL DEFAULT 'veg',
+          is_addon BOOLEAN NOT NULL DEFAULT FALSE,
+          available BOOLEAN NOT NULL DEFAULT TRUE,
+          featured BOOLEAN NOT NULL DEFAULT FALSE,
+          verification_note TEXT,
+          verified BOOLEAN NOT NULL DEFAULT TRUE,
+          sort_order INTEGER NOT NULL DEFAULT 0
+        )
+      `
+    );
 
-    await sql`
-      CREATE TABLE IF NOT EXISTS sk_orders (
-        id TEXT PRIMARY KEY,
-        token_number INTEGER NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        ready_at TIMESTAMPTZ,
-        customer_name TEXT NOT NULL,
-        customer_phone TEXT,
-        order_type TEXT NOT NULL DEFAULT 'dine-in',
-        source TEXT NOT NULL DEFAULT 'kiosk',
-        items JSONB NOT NULL,
-        order_note TEXT NOT NULL DEFAULT '',
-        subtotal INTEGER NOT NULL,
-        discount INTEGER NOT NULL DEFAULT 0,
-        tax_rate DOUBLE PRECISION NOT NULL DEFAULT 0,
-        tax_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
-        total DOUBLE PRECISION NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending',
-        payment_status TEXT NOT NULL DEFAULT 'unpaid',
-        payment_method TEXT,
-        voice_announced_count INTEGER NOT NULL DEFAULT 0
-      )
-    `;
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_orders (
+          id TEXT PRIMARY KEY,
+          token_number INTEGER NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          ready_at TIMESTAMPTZ,
+          customer_name TEXT NOT NULL,
+          customer_phone TEXT,
+          table_label TEXT,
+          order_type TEXT NOT NULL DEFAULT 'dine-in',
+          source TEXT NOT NULL DEFAULT 'kiosk',
+          items JSONB NOT NULL,
+          order_note TEXT NOT NULL DEFAULT '',
+          cancel_reason TEXT,
+          subtotal INTEGER NOT NULL,
+          discount INTEGER NOT NULL DEFAULT 0,
+          tax_rate DOUBLE PRECISION NOT NULL DEFAULT 0,
+          tax_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+          total DOUBLE PRECISION NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          payment_status TEXT NOT NULL DEFAULT 'unpaid',
+          payment_method TEXT,
+          payment_split JSONB,
+          voice_announced_count INTEGER NOT NULL DEFAULT 0
+        )
+      `
+    );
 
-    await sql`
-      CREATE TABLE IF NOT EXISTS sk_settings (
-        id TEXT PRIMARY KEY,
-        data JSONB NOT NULL
-      )
-    `;
+    // Ensure new columns exist on already-created tables
+    await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS table_label TEXT`);
+    await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT`);
+    await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS payment_split JSONB`);
 
-    await sql`
-      CREATE TABLE IF NOT EXISTS sk_counters (
-        id TEXT PRIMARY KEY,
-        value INTEGER NOT NULL
-      )
-    `;
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_customers (
+          phone TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          visits INTEGER NOT NULL DEFAULT 1,
+          total_spent DOUBLE PRECISION NOT NULL DEFAULT 0,
+          last_order_id TEXT NOT NULL,
+          last_visit_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `
+    );
 
-    await sql`
-      INSERT INTO sk_counters (id, value)
-      VALUES ('order_token', 100)
-      ON CONFLICT (id) DO NOTHING
-    `;
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_settings (
+          id TEXT PRIMARY KEY,
+          data JSONB NOT NULL
+        )
+      `
+    );
+
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_counters (
+          id TEXT PRIMARY KEY,
+          value INTEGER NOT NULL
+        )
+      `
+    );
 
     const existingSettings = await sql`
       SELECT id FROM sk_settings WHERE id = 'default' LIMIT 1
@@ -149,12 +208,13 @@ async function ensurePgSchema(): Promise<void> {
   return _pgInitPromise;
 }
 
-// Local JSON fallback for zero-config local testing before linking Neon Postgres on Vercel
+// Local JSON fallback for zero-config local testing before linking Neon Postgres
 interface LocalState {
   menu: MenuItem[];
   orders: Order[];
+  customers: CustomerLoyalty[];
   settings: ShopSettings;
-  lastToken: number;
+  dailyCounters: Record<string, number>;
 }
 
 let _localPath: string | null = null;
@@ -165,9 +225,8 @@ async function resolveLocalFilePath(): Promise<string> {
   const projectDataDir = path.join(process.cwd(), '.data');
   try {
     await fs.mkdir(projectDataDir, { recursive: true });
-    const testPath = path.join(projectDataDir, 'spice-kitchen.json');
-    _localPath = testPath;
-    return testPath;
+    _localPath = path.join(projectDataDir, 'spice-kitchen.json');
+    return _localPath;
   } catch {
     const tmpDir = path.join('/tmp', 'spice-kitchen');
     await fs.mkdir(tmpDir, { recursive: true });
@@ -184,15 +243,17 @@ async function readLocalState(): Promise<LocalState> {
     return {
       menu: Array.isArray(parsed.menu) && parsed.menu.length > 0 ? parsed.menu : createSeedMenu(),
       orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+      customers: Array.isArray(parsed.customers) ? parsed.customers : [],
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
-      lastToken: typeof parsed.lastToken === 'number' ? parsed.lastToken : 100,
+      dailyCounters: parsed.dailyCounters ?? {},
     };
   } catch {
     const initial: LocalState = {
       menu: createSeedMenu(),
       orders: [],
+      customers: [],
       settings: { ...DEFAULT_SETTINGS },
-      lastToken: 100,
+      dailyCounters: {},
     };
     await fs.writeFile(filePath, JSON.stringify(initial, null, 2), 'utf8');
     return initial;
@@ -230,6 +291,10 @@ function mapPgMenuItem(row: Record<string, unknown>): MenuItem {
 
 function mapPgOrder(row: Record<string, unknown>): Order {
   const rawItems = typeof row.items === 'string' ? JSON.parse(row.items) : row.items;
+  const rawSplit =
+    row.payment_split && typeof row.payment_split === 'string'
+      ? JSON.parse(row.payment_split)
+      : row.payment_split;
   return {
     id: String(row.id),
     tokenNumber: Number(row.token_number),
@@ -238,10 +303,12 @@ function mapPgOrder(row: Record<string, unknown>): Order {
     readyAt: row.ready_at ? new Date(String(row.ready_at)).toISOString() : null,
     customerName: String(row.customer_name),
     customerPhone: row.customer_phone ? String(row.customer_phone) : undefined,
+    tableLabel: row.table_label ? String(row.table_label) : undefined,
     orderType: (row.order_type as OrderType) || 'dine-in',
     source: (row.source as OrderSource) || 'kiosk',
     items: Array.isArray(rawItems) ? (rawItems as OrderItem[]) : [],
     orderNote: String(row.order_note ?? ''),
+    cancelReason: row.cancel_reason ? String(row.cancel_reason) : undefined,
     subtotal: Number(row.subtotal),
     discount: Number(row.discount ?? 0),
     taxRate: Number(row.tax_rate ?? 0),
@@ -250,7 +317,19 @@ function mapPgOrder(row: Record<string, unknown>): Order {
     status: (row.status as OrderStatus) || 'pending',
     paymentStatus: (row.payment_status as PaymentStatus) || 'unpaid',
     paymentMethod: row.payment_method ? (row.payment_method as PaymentMethod) : null,
+    paymentSplit: rawSplit ? (rawSplit as PaymentSplit) : undefined,
     voiceAnnouncedCount: Number(row.voice_announced_count ?? 0),
+  };
+}
+
+function mapPgCustomer(row: Record<string, unknown>): CustomerLoyalty {
+  return {
+    phone: String(row.phone),
+    name: String(row.name),
+    visits: Number(row.visits ?? 1),
+    totalSpent: Number(row.total_spent ?? 0),
+    lastOrderId: String(row.last_order_id),
+    lastVisitAt: new Date(String(row.last_visit_at)).toISOString(),
   };
 }
 
@@ -278,7 +357,9 @@ export async function listMenuItems(): Promise<MenuItem[]> {
   return [...state.menu].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
 }
 
-export async function upsertMenuItem(input: Partial<MenuItem> & { name: string; section: string; price: number }): Promise<MenuItem> {
+export async function upsertMenuItem(
+  input: Partial<MenuItem> & { name: string; section: string; price: number }
+): Promise<MenuItem> {
   const id =
     input.id ||
     `item-${Date.now()}-${input.name
@@ -339,7 +420,10 @@ export async function upsertMenuItem(input: Partial<MenuItem> & { name: string; 
   });
 }
 
-export async function updateMenuItem(id: string, patch: Partial<MenuItem>): Promise<MenuItem | null> {
+export async function updateMenuItem(
+  id: string,
+  patch: Partial<MenuItem>
+): Promise<MenuItem | null> {
   if (getDatabaseUrl()) {
     await ensurePgSchema();
     const sql = getSql();
@@ -350,7 +434,10 @@ export async function updateMenuItem(id: string, patch: Partial<MenuItem>): Prom
       ...current,
       ...patch,
       id: current.id,
-      price: patch.price !== undefined ? Math.max(0, Math.round(Number(patch.price))) : current.price,
+      price:
+        patch.price !== undefined
+          ? Math.max(0, Math.round(Number(patch.price)))
+          : current.price,
     };
     const rows = await sql`
       UPDATE sk_menu_items SET
@@ -378,10 +465,38 @@ export async function updateMenuItem(id: string, patch: Partial<MenuItem>): Prom
       ...current,
       ...patch,
       id: current.id,
-      price: patch.price !== undefined ? Math.max(0, Math.round(Number(patch.price))) : current.price,
+      price:
+        patch.price !== undefined
+          ? Math.max(0, Math.round(Number(patch.price)))
+          : current.price,
     };
     state.menu[idx] = next;
     return next;
+  });
+}
+
+export async function setSectionAvailability(
+  section: string,
+  available: boolean
+): Promise<MenuItem[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    await sql`
+      UPDATE sk_menu_items
+      SET available = ${available}
+      WHERE section = ${section}
+    `;
+    return listMenuItems();
+  }
+
+  return mutateLocalState((state) => {
+    state.menu = state.menu.map((m) =>
+      m.section === section ? { ...m, available } : m
+    );
+    return [...state.menu].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
+    );
   });
 }
 
@@ -442,10 +557,23 @@ export async function updateSettings(patch: Partial<ShopSettings>): Promise<Shop
   });
 }
 
-export async function listOrders(limit = 200): Promise<Order[]> {
+export async function listOrders(
+  limit = 200,
+  scope: 'all' | 'active' = 'all'
+): Promise<Order[]> {
   if (getDatabaseUrl()) {
     await ensurePgSchema();
     const sql = getSql();
+    if (scope === 'active') {
+      const rows = await sql`
+        SELECT * FROM sk_orders
+        WHERE status IN ('pending', 'preparing', 'ready')
+           OR (status = 'completed' AND updated_at > NOW() - INTERVAL '15 minutes')
+        ORDER BY created_at DESC
+        LIMIT ${limit}
+      `;
+      return rows.map(mapPgOrder);
+    }
     const rows = await sql`
       SELECT * FROM sk_orders
       ORDER BY created_at DESC
@@ -453,15 +581,30 @@ export async function listOrders(limit = 200): Promise<Order[]> {
     `;
     return rows.map(mapPgOrder);
   }
+
   const state = await readLocalState();
-  return [...state.orders]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, limit);
+  const sorted = [...state.orders].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+  if (scope === 'active') {
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    return sorted
+      .filter(
+        (o) =>
+          o.status === 'pending' ||
+          o.status === 'preparing' ||
+          o.status === 'ready' ||
+          (o.status === 'completed' && new Date(o.updatedAt).getTime() > cutoff)
+      )
+      .slice(0, limit);
+  }
+  return sorted.slice(0, limit);
 }
 
 export interface CreateOrderInput {
   customerName?: string;
   customerPhone?: string;
+  tableLabel?: string;
   orderType?: OrderType;
   source?: OrderSource;
   items: OrderItem[];
@@ -469,10 +612,13 @@ export interface CreateOrderInput {
   discount?: number;
   paymentStatus?: PaymentStatus;
   paymentMethod?: PaymentMethod;
+  paymentSplit?: PaymentSplit;
   status?: OrderStatus;
 }
 
-export async function createOrder(input: CreateOrderInput): Promise<Order> {
+export async function createOrder(
+  input: CreateOrderInput
+): Promise<{ order: Order; customerLoyalty?: CustomerLoyalty | null }> {
   const settings = await getSettings();
   const subtotal = input.items.reduce((sum, item) => sum + item.price * item.qty, 0);
   const discount = Math.max(0, Math.min(subtotal, Math.round(Number(input.discount ?? 0))));
@@ -482,31 +628,36 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
   const total = Math.round((taxable + taxAmount) * 100) / 100;
   const now = new Date().toISOString();
   const status: OrderStatus = input.status ?? 'pending';
+  const dayKey = getShopDayKey();
+  const counterKey = `daily_token_${dayKey}`;
+  const normalizedPhone = normalizeIndianPhone(input.customerPhone);
+  const cleanName = (input.customerName || 'Counter Guest').trim();
 
   if (getDatabaseUrl()) {
     await ensurePgSchema();
     const sql = getSql();
     const counterRows = await sql`
-      UPDATE sk_counters
-      SET value = value + 1
-      WHERE id = 'order_token'
+      INSERT INTO sk_counters (id, value)
+      VALUES (${counterKey}, 1)
+      ON CONFLICT (id) DO UPDATE SET value = sk_counters.value + 1
       RETURNING value
     `;
-    const tokenNumber = Number(counterRows[0]?.value ?? 101);
-    const id = `SK-${tokenNumber}`;
+    const tokenNumber = Number(counterRows[0]?.value ?? 1);
+    const id = `SK-${dayKey}-${String(tokenNumber).padStart(3, '0')}`;
     const readyAt = status === 'ready' ? now : null;
     const voiceAnnouncedCount = status === 'ready' ? 1 : 0;
 
     const rows = await sql`
       INSERT INTO sk_orders (
         id, token_number, created_at, updated_at, ready_at,
-        customer_name, customer_phone, order_type, source,
+        customer_name, customer_phone, table_label, order_type, source,
         items, order_note, subtotal, discount, tax_rate, tax_amount, total,
-        status, payment_status, payment_method, voice_announced_count
+        status, payment_status, payment_method, payment_split, voice_announced_count
       ) VALUES (
         ${id}, ${tokenNumber}, ${now}, ${now}, ${readyAt},
-        ${(input.customerName || 'Walk-in Guest').trim()},
-        ${input.customerPhone?.trim() || null},
+        ${cleanName},
+        ${normalizedPhone},
+        ${input.tableLabel?.trim() || null},
         ${input.orderType ?? 'dine-in'},
         ${input.source ?? 'kiosk'},
         ${JSON.stringify(input.items)}::jsonb,
@@ -515,24 +666,45 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         ${status},
         ${input.paymentStatus ?? 'unpaid'},
         ${input.paymentMethod ?? null},
+        ${input.paymentSplit ? JSON.stringify(input.paymentSplit) : null}::jsonb,
         ${voiceAnnouncedCount}
       )
       RETURNING *
     `;
-    return mapPgOrder(rows[0]);
+
+    let loyalty: CustomerLoyalty | null = null;
+    if (normalizedPhone) {
+      const custRows = await sql`
+        INSERT INTO sk_customers (phone, name, visits, total_spent, last_order_id, last_visit_at)
+        VALUES (${normalizedPhone}, ${cleanName}, 1, ${total}, ${id}, ${now})
+        ON CONFLICT (phone) DO UPDATE SET
+          name = CASE WHEN EXCLUDED.name <> 'Counter Guest' THEN EXCLUDED.name ELSE sk_customers.name END,
+          visits = sk_customers.visits + 1,
+          total_spent = sk_customers.total_spent + EXCLUDED.total_spent,
+          last_order_id = EXCLUDED.last_order_id,
+          last_visit_at = EXCLUDED.last_visit_at
+        RETURNING *
+      `;
+      loyalty = custRows[0] ? mapPgCustomer(custRows[0]) : null;
+    }
+
+    return { order: mapPgOrder(rows[0]), customerLoyalty: loyalty };
   }
 
   return mutateLocalState((state) => {
-    state.lastToken += 1;
-    const tokenNumber = state.lastToken;
+    const tokenNumber = (state.dailyCounters[counterKey] ?? 0) + 1;
+    state.dailyCounters[counterKey] = tokenNumber;
+    const id = `SK-${dayKey}-${String(tokenNumber).padStart(3, '0')}`;
+
     const order: Order = {
-      id: `SK-${tokenNumber}`,
+      id,
       tokenNumber,
       createdAt: now,
       updatedAt: now,
       readyAt: status === 'ready' ? now : null,
-      customerName: (input.customerName || 'Walk-in Guest').trim(),
-      customerPhone: input.customerPhone?.trim() || undefined,
+      customerName: cleanName,
+      customerPhone: normalizedPhone ?? undefined,
+      tableLabel: input.tableLabel?.trim() || undefined,
       orderType: input.orderType ?? 'dine-in',
       source: input.source ?? 'kiosk',
       items: input.items,
@@ -545,10 +717,35 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
       status,
       paymentStatus: input.paymentStatus ?? 'unpaid',
       paymentMethod: input.paymentMethod ?? null,
+      paymentSplit: input.paymentSplit,
       voiceAnnouncedCount: status === 'ready' ? 1 : 0,
     };
     state.orders.unshift(order);
-    return order;
+
+    let loyalty: CustomerLoyalty | null = null;
+    if (normalizedPhone) {
+      const existing = state.customers.find((c) => c.phone === normalizedPhone);
+      if (existing) {
+        if (cleanName !== 'Counter Guest') existing.name = cleanName;
+        existing.visits += 1;
+        existing.totalSpent += total;
+        existing.lastOrderId = id;
+        existing.lastVisitAt = now;
+        loyalty = { ...existing };
+      } else {
+        loyalty = {
+          phone: normalizedPhone,
+          name: cleanName,
+          visits: 1,
+          totalSpent: total,
+          lastOrderId: id,
+          lastVisitAt: now,
+        };
+        state.customers.unshift(loyalty);
+      }
+    }
+
+    return { order, customerLoyalty: loyalty };
   });
 }
 
@@ -556,7 +753,10 @@ export interface UpdateOrderPatch {
   status?: OrderStatus;
   paymentStatus?: PaymentStatus;
   paymentMethod?: PaymentMethod;
+  paymentSplit?: PaymentSplit;
   discount?: number;
+  items?: OrderItem[];
+  cancelReason?: string;
   reannounce?: boolean;
 }
 
@@ -570,6 +770,10 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
     if (existingRows.length === 0) return null;
     const current = mapPgOrder(existingRows[0]);
 
+    const nextItems =
+      Array.isArray(patch.items) && patch.items.length > 0 ? patch.items : current.items;
+    const nextSubtotal = nextItems.reduce((s, item) => s + item.price * item.qty, 0);
+
     const nextStatus = patch.status ?? current.status;
     const becomesReady = nextStatus === 'ready' && current.status !== 'ready';
     const nextReadyAt = becomesReady ? now : current.readyAt;
@@ -580,17 +784,26 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
 
     const nextDiscount =
       patch.discount !== undefined
-        ? Math.max(0, Math.min(current.subtotal, Math.round(Number(patch.discount))))
-        : current.discount;
-    const taxable = Math.max(0, current.subtotal - nextDiscount);
+        ? Math.max(0, Math.min(nextSubtotal, Math.round(Number(patch.discount))))
+        : Math.min(nextSubtotal, current.discount);
+    const taxable = Math.max(0, nextSubtotal - nextDiscount);
     const nextTaxAmount = Math.round(((taxable * current.taxRate) / 100) * 100) / 100;
     const nextTotal = Math.round((taxable + nextTaxAmount) * 100) / 100;
 
+    const nextCancelReason =
+      patch.cancelReason !== undefined ? patch.cancelReason.trim() || null : current.cancelReason ?? null;
+    const nextSplit =
+      patch.paymentSplit !== undefined ? patch.paymentSplit : current.paymentSplit ?? null;
+
     const rows = await sql`
       UPDATE sk_orders SET
+        items = ${JSON.stringify(nextItems)}::jsonb,
+        subtotal = ${nextSubtotal},
         status = ${nextStatus},
+        cancel_reason = ${nextCancelReason},
         payment_status = ${patch.paymentStatus ?? current.paymentStatus},
         payment_method = ${patch.paymentMethod !== undefined ? patch.paymentMethod : current.paymentMethod},
+        payment_split = ${nextSplit ? JSON.stringify(nextSplit) : null}::jsonb,
         discount = ${nextDiscount},
         tax_amount = ${nextTaxAmount},
         total = ${nextTotal},
@@ -607,6 +820,10 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
     const idx = state.orders.findIndex((o) => o.id === id);
     if (idx < 0) return null;
     const current = state.orders[idx];
+    const nextItems =
+      Array.isArray(patch.items) && patch.items.length > 0 ? patch.items : current.items;
+    const nextSubtotal = nextItems.reduce((s, item) => s + item.price * item.qty, 0);
+
     const nextStatus = patch.status ?? current.status;
     const becomesReady = nextStatus === 'ready' && current.status !== 'ready';
     const nextReadyAt = becomesReady ? now : current.readyAt;
@@ -617,17 +834,23 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
 
     const nextDiscount =
       patch.discount !== undefined
-        ? Math.max(0, Math.min(current.subtotal, Math.round(Number(patch.discount))))
-        : current.discount;
-    const taxable = Math.max(0, current.subtotal - nextDiscount);
+        ? Math.max(0, Math.min(nextSubtotal, Math.round(Number(patch.discount))))
+        : Math.min(nextSubtotal, current.discount);
+    const taxable = Math.max(0, nextSubtotal - nextDiscount);
     const nextTaxAmount = Math.round(((taxable * current.taxRate) / 100) * 100) / 100;
     const nextTotal = Math.round((taxable + nextTaxAmount) * 100) / 100;
 
     const updated: Order = {
       ...current,
+      items: nextItems,
+      subtotal: nextSubtotal,
       status: nextStatus,
+      cancelReason:
+        patch.cancelReason !== undefined ? patch.cancelReason.trim() || undefined : current.cancelReason,
       paymentStatus: patch.paymentStatus ?? current.paymentStatus,
-      paymentMethod: patch.paymentMethod !== undefined ? patch.paymentMethod : current.paymentMethod,
+      paymentMethod:
+        patch.paymentMethod !== undefined ? patch.paymentMethod : current.paymentMethod,
+      paymentSplit: patch.paymentSplit !== undefined ? patch.paymentSplit : current.paymentSplit,
       discount: nextDiscount,
       taxAmount: nextTaxAmount,
       total: nextTotal,
@@ -638,6 +861,23 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
     state.orders[idx] = updated;
     return updated;
   });
+}
+
+export async function listCustomers(): Promise<CustomerLoyalty[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM sk_customers
+      ORDER BY last_visit_at DESC
+      LIMIT 500
+    `;
+    return rows.map(mapPgCustomer);
+  }
+  const state = await readLocalState();
+  return [...state.customers].sort(
+    (a, b) => new Date(b.lastVisitAt).getTime() - new Date(a.lastVisitAt).getTime()
+  );
 }
 
 export async function resetDemoMenu(): Promise<MenuItem[]> {

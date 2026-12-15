@@ -1,23 +1,95 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { metric } from '@vercel/functions';
-import { updateOrder } from '@/lib/db';
-import type { OrderStatus, PaymentMethod, PaymentStatus } from '@/lib/types';
+import { isStaffAuthorized } from '@/lib/auth';
+import { getSettings, listMenuItems, updateOrder } from '@/lib/db';
+import type {
+  OrderItem,
+  OrderStatus,
+  PaymentMethod,
+  PaymentSplit,
+  PaymentStatus,
+} from '@/lib/types';
 
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const settings = await getSettings();
+    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
+      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
+    }
+
     const { id } = await context.params;
     const body = (await req.json()) as {
       status?: OrderStatus;
       paymentStatus?: PaymentStatus;
       paymentMethod?: PaymentMethod;
+      paymentSplit?: PaymentSplit;
       discount?: number;
+      cancelReason?: string;
       reannounce?: boolean;
+      items?: Array<{
+        menuItemId?: string;
+        name?: string;
+        section?: string;
+        price?: number;
+        qty?: number;
+        notes?: string[];
+        customNote?: string;
+      }>;
     };
 
-    const order = await updateOrder(id, body);
+    if (body.status === 'cancelled' && !body.cancelReason?.trim()) {
+      return NextResponse.json(
+        { error: 'Cancellation reason is required' },
+        { status: 400 }
+      );
+    }
+
+    let normalizedItems: OrderItem[] | undefined;
+    if (Array.isArray(body.items) && body.items.length > 0) {
+      const menu = await listMenuItems();
+      const menuById = new Map(menu.map((m) => [m.id, m]));
+      normalizedItems = [];
+      for (const raw of body.items) {
+        const qty = Math.max(1, Math.round(Number(raw.qty ?? 1)));
+        const matched = raw.menuItemId ? menuById.get(raw.menuItemId) : undefined;
+        if (matched) {
+          normalizedItems.push({
+            menuItemId: matched.id,
+            name: matched.name,
+            section: matched.section,
+            price: matched.price,
+            qty,
+            notes: Array.isArray(raw.notes) ? raw.notes.map(String) : [],
+            customNote: raw.customNote?.trim() || undefined,
+          });
+        } else if (raw.name?.trim() && raw.price !== undefined) {
+          normalizedItems.push({
+            menuItemId: raw.menuItemId || `custom-${Date.now()}`,
+            name: raw.name.trim(),
+            section: raw.section?.trim() || 'Counter Custom',
+            price: Math.max(0, Math.round(Number(raw.price))),
+            qty,
+            notes: Array.isArray(raw.notes) ? raw.notes.map(String) : [],
+            customNote: raw.customNote?.trim() || undefined,
+          });
+        }
+      }
+    }
+
+    const order = await updateOrder(id, {
+      status: body.status,
+      paymentStatus: body.paymentStatus,
+      paymentMethod: body.paymentMethod,
+      paymentSplit: body.paymentSplit,
+      discount: body.discount,
+      cancelReason: body.cancelReason,
+      reannounce: body.reannounce,
+      items: normalizedItems,
+    });
+
     if (!order) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }

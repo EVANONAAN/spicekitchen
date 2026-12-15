@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { createOrder, listMenuItems, listOrders } from '@/lib/db';
+import { isStaffAuthorized } from '@/lib/auth';
+import { createOrder, getSettings, listMenuItems, listOrders } from '@/lib/db';
 import type {
   OrderItem,
   OrderSource,
   OrderStatus,
   OrderType,
   PaymentMethod,
+  PaymentSplit,
   PaymentStatus,
 } from '@/lib/types';
 
@@ -15,7 +17,8 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const limitParam = Number(searchParams.get('limit') ?? '200');
     const limit = Number.isFinite(limitParam) ? Math.min(500, Math.max(1, limitParam)) : 200;
-    const orders = await listOrders(limit);
+    const scope = searchParams.get('scope') === 'active' ? 'active' : 'all';
+    const orders = await listOrders(limit, scope);
     return NextResponse.json(
       { orders, serverTime: new Date().toISOString() },
       {
@@ -37,6 +40,7 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       customerName?: string;
       customerPhone?: string;
+      tableLabel?: string;
       orderType?: OrderType;
       source?: OrderSource;
       items?: Array<{
@@ -52,8 +56,23 @@ export async function POST(req: Request) {
       discount?: number;
       paymentStatus?: PaymentStatus;
       paymentMethod?: PaymentMethod;
+      paymentSplit?: PaymentSplit;
       status?: OrderStatus;
     };
+
+    const source: OrderSource = body.source ?? 'kiosk';
+    const staffPrivileged =
+      source === 'pos' ||
+      body.paymentStatus === 'paid' ||
+      Number(body.discount ?? 0) > 0 ||
+      (body.status !== undefined && body.status !== 'pending');
+
+    if (staffPrivileged) {
+      const settings = await getSettings();
+      if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
+        return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
+      }
+    }
 
     if (!Array.isArray(body.items) || body.items.length === 0) {
       return NextResponse.json(
@@ -99,22 +118,23 @@ export async function POST(req: Request) {
       );
     }
 
-    const source: OrderSource = body.source ?? 'kiosk';
-    const order = await createOrder({
+    const result = await createOrder({
       customerName: body.customerName,
       customerPhone: body.customerPhone,
+      tableLabel: body.tableLabel,
       orderType: body.orderType ?? 'dine-in',
       source,
       items: normalizedItems,
       orderNote: body.orderNote,
-      discount: body.discount,
-      paymentStatus: body.paymentStatus,
-      paymentMethod: body.paymentMethod,
-      status: body.status,
+      discount: staffPrivileged ? body.discount : 0,
+      paymentStatus: staffPrivileged ? body.paymentStatus : 'unpaid',
+      paymentMethod: staffPrivileged ? body.paymentMethod : null,
+      paymentSplit: staffPrivileged ? body.paymentSplit : undefined,
+      status: staffPrivileged ? body.status : 'pending',
     });
 
     metric('orders.created', 1, { outcome: 'success', source });
-    return NextResponse.json({ order }, { status: 201 });
+    return NextResponse.json(result, { status: 201 });
   } catch (error) {
     metric('orders.created', 1, { outcome: 'error', source: 'unknown' });
     console.error('POST /api/orders error:', error);

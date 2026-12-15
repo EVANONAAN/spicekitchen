@@ -1,4 +1,10 @@
-import type { MenuItem, Order, ShopSettings, StoreHealth } from './types';
+import type {
+  CustomerLoyalty,
+  MenuItem,
+  Order,
+  ShopSettings,
+  StoreHealth,
+} from './types';
 
 export type PublicShopSettings = Omit<ShopSettings, 'staffPin'> & {
   hasStaffPin?: boolean;
@@ -66,10 +72,14 @@ export async function fetchMenu(): Promise<MenuItem[]> {
   return data.items;
 }
 
-export async function fetchOrders(limit = 200): Promise<Order[]> {
-  const res = await fetch(`/api/orders?limit=${limit}&_t=${Date.now()}`, {
-    cache: 'no-store',
-  });
+export async function fetchOrders(
+  limit = 200,
+  scope: 'all' | 'active' = 'all'
+): Promise<Order[]> {
+  const res = await fetch(
+    `/api/orders?limit=${limit}&scope=${scope}&_t=${Date.now()}`,
+    { cache: 'no-store' }
+  );
   if (!res.ok) throw new Error('Failed to load orders');
   const data = (await res.json()) as { orders: Order[] };
   return data.orders;
@@ -86,4 +96,11 @@ export async function fetchHealth(): Promise<StoreHealth> {
   const res = await fetch(`/api/health?_t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to load health');
   return (await res.json()) as StoreHealth;
+}
+
+export async function fetchCustomers(): Promise<CustomerLoyalty[]> {
+  const res = await fetch(`/api/customers?_t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load customers');
+  const data = (await res.json()) as { customers: CustomerLoyalty[] };
+  return data.customers;
 }

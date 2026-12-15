@@ -17,6 +17,7 @@ async function LiveWebsiteContent() {
     upiId: settings.upiId,
     heroBanner: settings.heroBanner,
     voiceEnabled: settings.voiceEnabled,
+    voiceLocale: settings.voiceLocale,
     voiceTemplate: settings.voiceTemplate,
     voiceRate: settings.voiceRate,
     requirePin: settings.requirePin,

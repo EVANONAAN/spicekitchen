@@ -1,30 +1,10 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
 
-const SESSION_KEY = 'spice-kitchen-staff-unlocked';
-const AUTH_EVENT = 'spice-kitchen-auth-change';
-
-function subscribeAuth(callback: () => void) {
-  window.addEventListener(AUTH_EVENT, callback);
-  window.addEventListener('storage', callback);
-  return () => {
-    window.removeEventListener(AUTH_EVENT, callback);
-    window.removeEventListener('storage', callback);
-  };
-}
-
-function getAuthSnapshot(): boolean {
-  try {
-    return sessionStorage.getItem(SESSION_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
-
-function getServerSnapshot(): boolean {
-  return false;
+export async function logoutStaffSession(): Promise<void> {
+  await fetch('/api/auth/pin', { method: 'DELETE' });
 }
 
 export function PinGate({
@@ -36,16 +16,27 @@ export function PinGate({
   requirePin: boolean;
   children: React.ReactNode;
 }) {
-  const storedUnlocked = useSyncExternalStore(
-    subscribeAuth,
-    getAuthSnapshot,
-    getServerSnapshot
-  );
+  const [serverAuthed, setServerAuthed] = useState<boolean | null>(null);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
 
-  const unlocked = !requirePin || storedUnlocked;
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/auth/pin?_t=${Date.now()}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data: { authenticated?: boolean }) => {
+        if (!cancelled) setServerAuthed(Boolean(data.authenticated));
+      })
+      .catch(() => {
+        if (!cancelled) setServerAuthed(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const unlocked = !requirePin || serverAuthed === true;
 
   async function verifyPin(candidate: string) {
     setChecking(true);
@@ -57,12 +48,7 @@ export function PinGate({
         body: JSON.stringify({ pin: candidate }),
       });
       if (res.ok) {
-        try {
-          sessionStorage.setItem(SESSION_KEY, 'true');
-          window.dispatchEvent(new Event(AUTH_EVENT));
-        } catch {
-          // Ignore
-        }
+        setServerAuthed(true);
       } else {
         setError('Incorrect staff PIN. Try 1234 if using default setup.');
       }
@@ -71,6 +57,14 @@ export function PinGate({
     } finally {
       setChecking(false);
     }
+  }
+
+  if (requirePin && serverAuthed === null) {
+    return (
+      <div className="mx-auto flex min-h-[60vh] max-w-md items-center justify-center px-4 text-sm font-semibold text-[#6B4C4E]">
+        Checking staff session...
+      </div>
+    );
   }
 
   if (unlocked) {

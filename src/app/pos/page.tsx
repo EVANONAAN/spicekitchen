@@ -6,6 +6,7 @@ import {
   Check,
   ChefHat,
   CreditCard,
+  Edit3,
   Minus,
   Plus,
   Printer,
@@ -20,6 +21,7 @@ import {
 import { AppNav } from '@/components/AppNav';
 import { DietaryDot } from '@/components/DietaryDot';
 import { PinGate } from '@/components/PinGate';
+import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
 import { ThermalReceiptModal } from '@/components/ThermalReceipt';
 import {
   broadcastSync,
@@ -31,7 +33,12 @@ import {
   subscribeSync,
   type PublicShopSettings,
 } from '@/lib/client-api';
-import { DEFAULT_SETTINGS, getQuickNoteChips, SECTION_ORDER } from '@/lib/menu-seed';
+import {
+  DEFAULT_SETTINGS,
+  getQuickNoteChips,
+  isBeverageSection,
+  SECTION_ORDER,
+} from '@/lib/menu-seed';
 import type {
   MenuItem,
   Order,
@@ -39,6 +46,7 @@ import type {
   OrderStatus,
   OrderType,
   PaymentMethod,
+  PaymentSplit,
 } from '@/lib/types';
 import { playAttentionChime, unlockAudio } from '@/lib/voice';
 
@@ -50,16 +58,30 @@ export default function PosPage() {
 
   const [activeTab, setActiveTab] = useState<'queue' | 'billing'>('queue');
   const [queueFilter, setQueueFilter] = useState<'active' | 'ready' | 'completed' | 'all'>('active');
+  const [stationFilter, setStationFilter] = useState<'all' | 'beverages' | 'kitchen'>('all');
   const [kitchenDingEnabled, setKitchenDingEnabled] = useState(true);
   const knownPendingIdsRef = useRef<Set<string> | null>(null);
   const pollSeqRef = useRef(0);
   const inFlightOrdersRef = useRef(false);
 
-  // Billing settlement modal for an existing order
+  // Settlement modal
   const [settlingOrder, setSettlingOrder] = useState<Order | null>(null);
   const [settleDiscount, setSettleDiscount] = useState('0');
   const [settleMethod, setSettleMethod] = useState<Exclude<PaymentMethod, null>>('upi');
+  const [splitCash, setSplitCash] = useState('0');
+  const [splitUpi, setSplitUpi] = useState('0');
+  const [splitCard, setSplitCard] = useState('0');
+  const [settleError, setSettleError] = useState('');
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+
+  // Edit Order Items modal
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null);
+  const [editItems, setEditItems] = useState<OrderItem[]>([]);
+  const [editItemSearch, setEditItemSearch] = useState('');
+
+  // Cancel Order modal
+  const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
+  const [cancelReason, setCancelReason] = useState('Guest cancelled');
 
   // Quick Walk-in Billing state
   const [posSearch, setPosSearch] = useState('');
@@ -73,11 +95,14 @@ export default function PosPage() {
   const [creatingBill, setCreatingBill] = useState(false);
 
   const loadOrdersOnly = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
     if (inFlightOrdersRef.current) return;
     inFlightOrdersRef.current = true;
     const mySeq = ++pollSeqRef.current;
     try {
-      const ordersRes = await fetchOrders(250);
+      const ordersRes = await fetchOrders(150, 'active');
       if (mySeq !== pollSeqRef.current) return;
       setOrders(ordersRes);
 
@@ -123,6 +148,13 @@ export default function PosPage() {
     const timer = setInterval(() => {
       void loadOrdersOnly();
     }, 2000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadOrdersOnly();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const unsub = subscribeSync((reason) => {
       if (reason === 'orders') void loadOrdersOnly();
       else void loadAll();
@@ -130,6 +162,7 @@ export default function PosPage() {
     return () => {
       clearTimeout(initTimer);
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
       unsub();
     };
   }, [loadAll, loadOrdersOnly]);
@@ -140,8 +173,11 @@ export default function PosPage() {
       status?: OrderStatus;
       paymentStatus?: 'paid' | 'unpaid';
       paymentMethod?: PaymentMethod;
+      paymentSplit?: PaymentSplit;
       discount?: number;
+      cancelReason?: string;
       reannounce?: boolean;
+      items?: OrderItem[];
     }
   ): Promise<Order | null> {
     pollSeqRef.current += 1;
@@ -168,12 +204,21 @@ export default function PosPage() {
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
-      if (queueFilter === 'active') return o.status === 'pending' || o.status === 'preparing';
-      if (queueFilter === 'ready') return o.status === 'ready';
-      if (queueFilter === 'completed') return o.status === 'completed';
+      if (queueFilter === 'active' && o.status !== 'pending' && o.status !== 'preparing') {
+        return false;
+      }
+      if (queueFilter === 'ready' && o.status !== 'ready') return false;
+      if (queueFilter === 'completed' && o.status !== 'completed') return false;
+
+      if (stationFilter === 'beverages') {
+        return o.items.some((i) => isBeverageSection(i.section));
+      }
+      if (stationFilter === 'kitchen') {
+        return o.items.some((i) => !isBeverageSection(i.section));
+      }
       return true;
     });
-  }, [orders, queueFilter]);
+  }, [orders, queueFilter, stationFilter]);
 
   const sections = useMemo(() => {
     const present = new Set(menu.map((m) => m.section));
@@ -206,7 +251,9 @@ export default function PosPage() {
 
   function addPosItem(item: MenuItem) {
     setPosCart((prev) => {
-      const idx = prev.findIndex((i) => i.menuItemId === item.id && i.notes.length === 0 && !i.customNote);
+      const idx = prev.findIndex(
+        (i) => i.menuItemId === item.id && i.notes.length === 0 && !i.customNote
+      );
       if (idx >= 0) {
         const copy = [...prev];
         copy[idx] = { ...copy[idx], qty: copy[idx].qty + 1 };
@@ -273,11 +320,37 @@ export default function PosPage() {
     }
   }
 
+  const settlePayable = useMemo(() => {
+    if (!settlingOrder) return 0;
+    const disc = Math.max(0, Math.min(settlingOrder.subtotal, Number(settleDiscount) || 0));
+    const taxable = Math.max(0, settlingOrder.subtotal - disc);
+    const tax = Math.round(((taxable * settings.gstRate) / 100) * 100) / 100;
+    return Math.round((taxable + tax) * 100) / 100;
+  }, [settlingOrder, settleDiscount, settings.gstRate]);
+
   async function confirmSettlement(completeOrder: boolean) {
     if (!settlingOrder) return;
+    setSettleError('');
+
+    let paymentSplit: PaymentSplit | undefined;
+    if (settleMethod === 'split') {
+      const cash = Math.max(0, Number(splitCash) || 0);
+      const upi = Math.max(0, Number(splitUpi) || 0);
+      const card = Math.max(0, Number(splitCard) || 0);
+      const sum = Math.round((cash + upi + card) * 100) / 100;
+      if (Math.abs(sum - settlePayable) > 0.5) {
+        setSettleError(
+          `Split amounts (${formatINR(sum)}) must equal final total (${formatINR(settlePayable)}).`
+        );
+        return;
+      }
+      paymentSplit = { cash, upi, card };
+    }
+
     const updated = await patchOrder(settlingOrder.id, {
       paymentStatus: 'paid',
       paymentMethod: settleMethod,
+      paymentSplit,
       discount: Number(settleDiscount) || 0,
       status: completeOrder ? 'completed' : settlingOrder.status,
     });
@@ -286,6 +359,38 @@ export default function PosPage() {
       setReceiptOrder(updated);
     }
   }
+
+  async function saveEditedOrder() {
+    if (!editingOrder || editItems.length === 0) return;
+    await patchOrder(editingOrder.id, { items: editItems });
+    setEditingOrder(null);
+  }
+
+  async function confirmCancelOrder() {
+    if (!cancellingOrder || !cancelReason.trim()) return;
+    await patchOrder(cancellingOrder.id, {
+      status: 'cancelled',
+      cancelReason: cancelReason.trim(),
+    });
+    setCancellingOrder(null);
+  }
+
+  const settleUpiAmount =
+    settleMethod === 'upi'
+      ? settlePayable
+      : settleMethod === 'split'
+      ? Math.max(0, Number(splitUpi) || 0)
+      : 0;
+
+  const settleUpiUri =
+    settlingOrder && settings.upiId && settleUpiAmount > 0
+      ? buildUpiUri({
+          upiId: settings.upiId,
+          shopName: settings.shopName,
+          amount: settleUpiAmount,
+          orderId: settlingOrder.id,
+        })
+      : '';
 
   return (
     <div className="min-h-screen bg-[#FFF8F6]">
@@ -303,8 +408,8 @@ export default function PosPage() {
                 </h1>
               </div>
               <p className="mt-0.5 text-xs text-[#6B4C4E]">
-                Live orders from Counter Tablet appear automatically &bull; Click{' '}
-                <strong>Notify Ready</strong> to trigger voice call on counter tablet.
+                Live active orders sync automatically &bull; Click <strong>Notify Ready</strong> to
+                trigger voice call on counter tablet.
               </p>
             </div>
 
@@ -325,7 +430,7 @@ export default function PosPage() {
 
               <button
                 onClick={() => void loadAll()}
-                className="flex items-center gap-1.5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF7E8]"
+                className="flex items-center gap-1.5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF1EE]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Sync
@@ -360,28 +465,53 @@ export default function PosPage() {
 
           {activeTab === 'queue' ? (
             <div className="mt-6">
-              {/* Queue Filter Pills */}
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ['active', `Kitchen Active (${counts.active})`],
-                    ['ready', `Ready / Voice Called (${counts.ready})`],
-                    ['completed', `Completed (${counts.completed})`],
-                    ['all', `All Orders (${orders.length})`],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    onClick={() => setQueueFilter(key)}
-                    className={`rounded-2xl px-4 py-2 text-xs font-bold transition ${
-                      queueFilter === key
-                        ? 'bg-[#C30B12] text-white shadow-xs'
-                        : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+              {/* Queue + Station Filters */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      ['active', `Kitchen Active (${counts.active})`],
+                      ['ready', `Ready / Voice Called (${counts.ready})`],
+                      ['completed', `Completed (${counts.completed})`],
+                      ['all', `All Active View (${orders.length})`],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      onClick={() => setQueueFilter(key)}
+                      className={`rounded-2xl px-4 py-2 text-xs font-bold transition ${
+                        queueFilter === key
+                          ? 'bg-[#C30B12] text-white shadow-xs'
+                          : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Station Split */}
+                <div className="flex items-center gap-1 rounded-2xl border border-[#F1D8D6] bg-white p-1">
+                  {(
+                    [
+                      ['all', 'All Stations'],
+                      ['beverages', 'Beverage Counter'],
+                      ['kitchen', 'Kitchen & Chaat'],
+                    ] as const
+                  ).map(([st, label]) => (
+                    <button
+                      key={st}
+                      onClick={() => setStationFilter(st)}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                        stationFilter === st
+                          ? 'bg-[#F7941D] text-white'
+                          : 'text-[#5C3A3D] hover:bg-[#FFF8F6]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {loading ? (
@@ -414,15 +544,17 @@ export default function PosPage() {
                       }`}
                     >
                       <div>
-                        {/* Ticket Top */}
                         <div className="flex items-start justify-between gap-2 border-b border-[#F9E4E2] pb-3">
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="font-mono text-lg font-bold text-[#1B1112]">
+                              <span className="rounded-lg bg-[#C30B12] px-2.5 py-0.5 font-mono text-sm font-bold text-[#FAC50F]">
+                                #{order.tokenNumber}
+                              </span>
+                              <span className="font-mono text-xs font-bold text-[#6B4C4E]">
                                 {order.id}
                               </span>
                               <span
-                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
                                   order.status === 'pending'
                                     ? 'bg-[#FFEBD2] text-[#8F2800]'
                                     : order.status === 'preparing'
@@ -437,8 +569,9 @@ export default function PosPage() {
                                 {order.status}
                               </span>
                             </div>
-                            <div className="mt-1 text-xs font-semibold text-[#5C3A3D]">
-                              {order.customerName} &bull;{' '}
+                            <div className="mt-1.5 text-xs font-semibold text-[#5C3A3D]">
+                              {order.customerName}
+                              {order.tableLabel ? ` • ${order.tableLabel}` : ''} &bull;{' '}
                               {order.orderType === 'takeaway' ? 'Parcel' : 'Dine-In'} &bull;{' '}
                               <span className="uppercase text-[#C30B12]">{order.source}</span>
                             </div>
@@ -465,50 +598,64 @@ export default function PosPage() {
                           </div>
                         </div>
 
-                        {/* Items & Notes */}
                         <div className="mt-3 space-y-2.5">
-                          {order.items.map((item, idx) => (
-                            <div
-                              key={`${item.menuItemId}-${idx}`}
-                              className="rounded-2xl bg-[#FFF8F6] px-3 py-2.5"
-                            >
-                              <div className="flex items-center justify-between text-sm font-bold text-[#1B1112]">
-                                <span>
-                                  {item.qty} &times; {item.name}
-                                </span>
-                                <span className="font-mono text-xs text-[#6B4C4E]">
-                                  {formatINR(item.price * item.qty)}
-                                </span>
-                              </div>
-                              {item.notes.length > 0 || item.customNote ? (
-                                <div className="mt-1.5 flex flex-wrap gap-1">
-                                  {item.notes.map((n) => (
-                                    <span
-                                      key={n}
-                                      className="rounded-md bg-[#FFE5B4] px-2 py-0.5 text-[11px] font-bold text-[#5C1A00]"
-                                    >
-                                      {n}
-                                    </span>
-                                  ))}
-                                  {item.customNote ? (
-                                    <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-stone-800 ring-1 ring-[#F7941D]/60">
-                                      Note: {item.customNote}
-                                    </span>
-                                  ) : null}
+                          {order.items
+                            .filter((item) => {
+                              if (stationFilter === 'beverages') {
+                                return isBeverageSection(item.section);
+                              }
+                              if (stationFilter === 'kitchen') {
+                                return !isBeverageSection(item.section);
+                              }
+                              return true;
+                            })
+                            .map((item, idx) => (
+                              <div
+                                key={`${item.menuItemId}-${idx}`}
+                                className="rounded-2xl bg-[#FFF8F6] px-3 py-2.5"
+                              >
+                                <div className="flex items-center justify-between text-sm font-bold text-[#1B1112]">
+                                  <span>
+                                    {item.qty} &times; {item.name}
+                                  </span>
+                                  <span className="font-mono text-xs text-[#6B4C4E]">
+                                    {formatINR(item.price * item.qty)}
+                                  </span>
                                 </div>
-                              ) : null}
-                            </div>
-                          ))}
+                                {item.notes.length > 0 || item.customNote ? (
+                                  <div className="mt-1.5 flex flex-wrap gap-1">
+                                    {item.notes.map((n) => (
+                                      <span
+                                        key={n}
+                                        className="rounded-md bg-[#FFE5B4] px-2 py-0.5 text-[11px] font-bold text-[#5C1A00]"
+                                      >
+                                        {n}
+                                      </span>
+                                    ))}
+                                    {item.customNote ? (
+                                      <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-stone-800 ring-1 ring-[#F7941D]/60">
+                                        Note: {item.customNote}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            ))}
 
                           {order.orderNote ? (
                             <div className="rounded-xl border border-[#F7941D]/45 bg-[#FFF7E8] px-3 py-2 text-xs font-semibold text-[#5C1A00]">
                               Order Note: {order.orderNote}
                             </div>
                           ) : null}
+
+                          {order.status === 'cancelled' && order.cancelReason ? (
+                            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                              Cancelled: {order.cancelReason}
+                            </div>
+                          ) : null}
                         </div>
                       </div>
 
-                      {/* Action Buttons */}
                       <div className="mt-4 space-y-2 border-t border-[#F9E4E2] pt-3.5">
                         <div className="flex flex-wrap gap-2">
                           {order.status === 'pending' ? (
@@ -544,16 +691,20 @@ export default function PosPage() {
                         </div>
 
                         <div className="flex flex-wrap gap-2">
-                          {order.paymentStatus !== 'paid' ? (
+                          {order.paymentStatus !== 'paid' && order.status !== 'cancelled' ? (
                             <button
                               onClick={() => {
                                 setSettlingOrder(order);
                                 setSettleDiscount(String(order.discount || 0));
                                 setSettleMethod('upi');
+                                setSplitCash('0');
+                                setSplitUpi(String(order.total));
+                                setSplitCard('0');
+                                setSettleError('');
                               }}
                               className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#C30B12] px-3 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
                             >
-                              <CreditCard className="h-3.5 w-3.5" />
+                              <CreditCard className="h-3.5 w-3.5 text-[#FAC50F]" />
                               Bill &amp; Collect
                             </button>
                           ) : (
@@ -566,6 +717,21 @@ export default function PosPage() {
                             </button>
                           )}
 
+                          {(order.status === 'pending' || order.status === 'preparing') &&
+                          order.paymentStatus !== 'paid' ? (
+                            <button
+                              onClick={() => {
+                                setEditingOrder(order);
+                                setEditItems(order.items.map((i) => ({ ...i })));
+                                setEditItemSearch('');
+                              }}
+                              className="flex items-center justify-center gap-1 rounded-xl border border-[#ECCACA] bg-white px-2.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF8F6]"
+                              title="Edit Items / Qty"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+
                           {order.status === 'ready' ? (
                             <button
                               onClick={() => void patchOrder(order.id, { status: 'completed' })}
@@ -576,9 +742,12 @@ export default function PosPage() {
                             </button>
                           ) : null}
 
-                          {order.status === 'pending' ? (
+                          {order.status === 'pending' || order.status === 'preparing' ? (
                             <button
-                              onClick={() => void patchOrder(order.id, { status: 'cancelled' })}
+                              onClick={() => {
+                                setCancellingOrder(order);
+                                setCancelReason('Guest cancelled');
+                              }}
                               className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
                             >
                               Cancel
@@ -644,7 +813,6 @@ export default function PosPage() {
                 </div>
               </div>
 
-              {/* Right Counter Bill Builder */}
               <div className="lg:col-span-5">
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5 shadow-lg">
                   <h2 className="font-display text-xl font-bold text-[#1B1112]">
@@ -719,7 +887,6 @@ export default function PosPage() {
                             </div>
                           </div>
 
-                          {/* Quick Note Chips */}
                           <div className="mt-2 flex flex-wrap gap-1">
                             {getQuickNoteChips(line.section)
                               .slice(0, 4)
@@ -813,7 +980,7 @@ export default function PosPage() {
                     <button
                       onClick={() => void submitPosBill(false)}
                       disabled={posCart.length === 0 || creatingBill}
-                      className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#C30B12] bg-white py-3 text-xs font-bold text-[#C30B12] hover:bg-[#FFF7E8] disabled:opacity-40"
+                      className="flex items-center justify-center gap-1.5 rounded-2xl border border-[#C30B12] bg-white py-3 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE] disabled:opacity-40"
                     >
                       <Sparkles className="h-4 w-4" />
                       Send to Kitchen
@@ -823,7 +990,7 @@ export default function PosPage() {
                       disabled={posCart.length === 0 || creatingBill}
                       className="flex items-center justify-center gap-1.5 rounded-2xl bg-[#C30B12] py-3 text-xs font-bold text-white hover:bg-[#9B080E] disabled:opacity-40"
                     >
-                      <Printer className="h-4 w-4" />
+                      <Printer className="h-4 w-4 text-[#FAC50F]" />
                       Bill &amp; Print
                     </button>
                   </div>
@@ -834,16 +1001,18 @@ export default function PosPage() {
         </div>
       </PinGate>
 
-      {/* Settlement Modal */}
+      {/* Settlement Modal with Split Payment & Dynamic UPI QR */}
       {settlingOrder ? (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-stone-200 pb-3">
               <div>
                 <h3 className="font-display text-xl font-bold text-[#1B1112]">
-                  Collect Payment &bull; {settlingOrder.id}
+                  Collect Payment &bull; #{settlingOrder.tokenNumber}
                 </h3>
-                <p className="text-xs text-[#6B4C4E]">{settlingOrder.customerName}</p>
+                <p className="text-xs text-[#6B4C4E]">
+                  {settlingOrder.id} &bull; {settlingOrder.customerName}
+                </p>
               </div>
               <button
                 onClick={() => setSettlingOrder(null)}
@@ -856,8 +1025,8 @@ export default function PosPage() {
             <div className="mt-4 space-y-4">
               <div>
                 <label className="text-xs font-bold uppercase text-[#6B4C4E]">Payment Mode</label>
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  {(['upi', 'cash', 'card'] as const).map((m) => (
+                <div className="mt-2 grid grid-cols-4 gap-1.5">
+                  {(['upi', 'cash', 'card', 'split'] as const).map((m) => (
                     <button
                       key={m}
                       onClick={() => setSettleMethod(m)}
@@ -872,6 +1041,41 @@ export default function PosPage() {
                   ))}
                 </div>
               </div>
+
+              {settleMethod === 'split' ? (
+                <div className="grid grid-cols-3 gap-2 rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] p-3">
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-[#6B4C4E]">Cash ₹</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={splitCash}
+                      onChange={(e) => setSplitCash(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#ECCACA] bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-[#6B4C4E]">UPI ₹</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={splitUpi}
+                      onChange={(e) => setSplitUpi(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#ECCACA] bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-[#6B4C4E]">Card ₹</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={splitCard}
+                      onChange={(e) => setSplitCard(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#ECCACA] bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                    />
+                  </div>
+                </div>
+              ) : null}
 
               <div>
                 <label className="text-xs font-bold uppercase text-[#6B4C4E]">
@@ -894,19 +1098,31 @@ export default function PosPage() {
                 </div>
                 <div className="mt-1 flex justify-between font-bold text-[#1B1112]">
                   <span>Final Payable</span>
-                  <span className="font-mono text-lg">
-                    {formatINR(
-                      Math.max(0, settlingOrder.subtotal - (Number(settleDiscount) || 0)) *
-                        (1 + settings.gstRate / 100)
-                    )}
+                  <span className="font-mono text-lg text-[#C30B12]">
+                    {formatINR(settlePayable)}
                   </span>
                 </div>
               </div>
 
+              {settleUpiUri ? (
+                <div className="flex flex-col items-center rounded-2xl border border-[#F1D8D6] bg-white p-3">
+                  <div className="mb-1 text-[11px] font-bold uppercase text-[#C30B12]">
+                    UPI QR ({formatINR(settleUpiAmount)})
+                  </div>
+                  <QrCodeBox value={settleUpiUri} size={120} alt="UPI QR" />
+                </div>
+              ) : null}
+
+              {settleError ? (
+                <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                  {settleError}
+                </div>
+              ) : null}
+
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => void confirmSettlement(false)}
-                  className="rounded-2xl border border-[#C30B12] bg-white py-3 text-xs font-bold text-[#C30B12] hover:bg-[#FFF7E8]"
+                  className="rounded-2xl border border-[#C30B12] bg-white py-3 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE]"
                 >
                   Mark Paid Only
                 </button>
@@ -917,6 +1133,192 @@ export default function PosPage() {
                   Pay, Complete &amp; Print
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Edit Order Items Modal */}
+      {editingOrder ? (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#1B1112]">
+                  Edit Order #{editingOrder.tokenNumber}
+                </h3>
+                <p className="text-xs text-[#6B4C4E]">{editingOrder.customerName}</p>
+              </div>
+              <button
+                onClick={() => setEditingOrder(null)}
+                className="rounded-xl p-1.5 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              <div className="space-y-2">
+                {editItems.map((line, idx) => (
+                  <div
+                    key={`${line.menuItemId}-${idx}`}
+                    className="flex items-center justify-between rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-[#1B1112]">{line.name}</div>
+                      <div className="font-mono text-[#6B4C4E]">{formatINR(line.price)} each</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() =>
+                          setEditItems((prev) =>
+                            prev
+                              .map((l, i) => (i === idx ? { ...l, qty: l.qty - 1 } : l))
+                              .filter((l) => l.qty > 0)
+                          )
+                        }
+                        className="rounded-lg border border-[#ECCACA] bg-white p-1"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="w-5 text-center font-mono font-bold">{line.qty}</span>
+                      <button
+                        onClick={() =>
+                          setEditItems((prev) =>
+                            prev.map((l, i) => (i === idx ? { ...l, qty: l.qty + 1 } : l))
+                          )
+                        }
+                        className="rounded-lg border border-[#ECCACA] bg-white p-1"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="border-t border-stone-200 pt-3">
+                <label className="text-xs font-bold uppercase text-[#6B4C4E]">
+                  Add Item to Order
+                </label>
+                <input
+                  type="text"
+                  value={editItemSearch}
+                  onChange={(e) => setEditItemSearch(e.target.value)}
+                  placeholder="Search item to add..."
+                  className="mt-1.5 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs outline-none focus:border-[#C30B12]"
+                />
+                <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
+                  {menu
+                    .filter(
+                      (m) =>
+                        m.available &&
+                        (!editItemSearch.trim() ||
+                          m.name.toLowerCase().includes(editItemSearch.toLowerCase()))
+                    )
+                    .slice(0, 12)
+                    .map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() =>
+                          setEditItems((prev) => {
+                            const idx = prev.findIndex((p) => p.menuItemId === item.id);
+                            if (idx >= 0) {
+                              return prev.map((p, i) =>
+                                i === idx ? { ...p, qty: p.qty + 1 } : p
+                              );
+                            }
+                            return [
+                              ...prev,
+                              {
+                                menuItemId: item.id,
+                                name: item.name,
+                                section: item.section,
+                                price: item.price,
+                                qty: 1,
+                                notes: [],
+                              },
+                            ];
+                          })
+                        }
+                        className="flex w-full items-center justify-between rounded-xl border border-[#F1D8D6] bg-white px-3 py-2 text-left text-xs hover:bg-[#FFF5F3]"
+                      >
+                        <span className="font-semibold text-[#1B1112]">{item.name}</span>
+                        <span className="font-mono font-bold text-[#C30B12]">
+                          +{formatINR(item.price)}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-stone-200 bg-stone-50 px-5 py-3.5">
+              <button
+                onClick={() => setEditingOrder(null)}
+                className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-bold text-stone-700"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void saveEditedOrder()}
+                disabled={editItems.length === 0}
+                className="rounded-xl bg-[#C30B12] px-5 py-2 text-xs font-bold text-white hover:bg-[#9B080E] disabled:opacity-40"
+              >
+                Save Order Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Cancel Order Reason Modal */}
+      {cancellingOrder ? (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl">
+            <h3 className="font-display text-lg font-bold text-[#1B1112]">
+              Cancel Order #{cancellingOrder.tokenNumber}?
+            </h3>
+            <p className="mt-1 text-xs text-[#6B4C4E]">
+              Please enter a reason for cancelling this order (recorded in Z-Report).
+            </p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {['Guest cancelled', 'Item out of stock', 'Duplicate order'].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setCancelReason(r)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                    cancelReason === r
+                      ? 'bg-[#C30B12] text-white'
+                      : 'border border-[#ECCACA] bg-[#FFF8F6] text-[#5C3A3D]'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              className="mt-3 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs outline-none focus:border-[#C30B12]"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                onClick={() => setCancellingOrder(null)}
+                className="rounded-xl border border-stone-300 px-4 py-2 text-xs font-bold text-stone-700"
+              >
+                Keep Order
+              </button>
+              <button
+                onClick={() => void confirmCancelOrder()}
+                disabled={!cancelReason.trim()}
+                className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-600 disabled:opacity-40"
+              >
+                Confirm Cancel
+              </button>
             </div>
           </div>
         </div>

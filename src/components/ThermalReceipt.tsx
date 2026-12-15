@@ -3,6 +3,7 @@
 import { Printer, X } from 'lucide-react';
 import { formatDateTime, formatINR, type PublicShopSettings } from '@/lib/client-api';
 import type { Order } from '@/lib/types';
+import { buildUpiUri, QrCodeBox } from './QrCodeBox';
 
 export function ThermalReceiptModal({
   order,
@@ -19,7 +20,9 @@ export function ThermalReceiptModal({
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
           <div>
             <h3 className="font-bold text-stone-900">Tax Invoice / Bill Preview</h3>
-            <p className="text-xs text-stone-500">Order {order.id} • Ready for 58mm/80mm Print</p>
+            <p className="text-xs text-stone-500">
+              Token #{order.tokenNumber} ({order.id}) &bull; 58mm/80mm Print
+            </p>
           </div>
           <button
             onClick={onClose}
@@ -68,6 +71,15 @@ function ReceiptContent({
   order: Order;
   settings: PublicShopSettings;
 }) {
+  const upiUri = settings.upiId
+    ? buildUpiUri({
+        upiId: settings.upiId,
+        shopName: settings.shopName,
+        amount: order.total,
+        orderId: order.id,
+      })
+    : '';
+
   return (
     <div className="space-y-2.5 text-[11px] leading-relaxed">
       <div className="text-center">
@@ -81,8 +93,12 @@ function ReceiptContent({
 
       <div className="border-t border-dashed border-stone-400 pt-2">
         <div className="flex justify-between">
+          <span>Token:</span>
+          <span className="text-sm font-bold">#{order.tokenNumber}</span>
+        </div>
+        <div className="flex justify-between">
           <span>Order ID:</span>
-          <span className="font-bold">{order.id}</span>
+          <span>{order.id}</span>
         </div>
         <div className="flex justify-between">
           <span>Date:</span>
@@ -94,6 +110,12 @@ function ReceiptContent({
             {order.customerName} ({order.orderType === 'takeaway' ? 'Parcel' : 'Dine-in'})
           </span>
         </div>
+        {order.tableLabel ? (
+          <div className="flex justify-between">
+            <span>Location:</span>
+            <span>{order.tableLabel}</span>
+          </div>
+        ) : null}
         <div className="flex justify-between">
           <span>Payment:</span>
           <span className="uppercase">
@@ -102,6 +124,20 @@ function ReceiptContent({
               : 'UNPAID'}
           </span>
         </div>
+        {order.paymentMethod === 'split' && order.paymentSplit ? (
+          <div className="flex justify-between text-[10px] text-stone-600">
+            <span>Split:</span>
+            <span>
+              {[
+                order.paymentSplit.cash > 0 ? `Cash ${formatINR(order.paymentSplit.cash)}` : null,
+                order.paymentSplit.upi > 0 ? `UPI ${formatINR(order.paymentSplit.upi)}` : null,
+                order.paymentSplit.card > 0 ? `Card ${formatINR(order.paymentSplit.card)}` : null,
+              ]
+                .filter(Boolean)
+                .join(' + ')}
+            </span>
+          </div>
+        ) : null}
       </div>
 
       <div className="border-t border-b border-dashed border-stone-400 py-2">
@@ -131,6 +167,11 @@ function ReceiptContent({
             Order Note: {order.orderNote}
           </div>
         ) : null}
+        {order.status === 'cancelled' && order.cancelReason ? (
+          <div className="mt-1 border-t border-dotted border-stone-300 pt-1 text-[10px] font-bold">
+            CANCELLED: {order.cancelReason}
+          </div>
+        ) : null}
       </div>
 
       <div className="space-y-0.5">
@@ -156,9 +197,10 @@ function ReceiptContent({
         </div>
       </div>
 
-      {settings.upiId ? (
-        <div className="border-t border-dashed border-stone-400 pt-2 text-center text-[10px]">
-          UPI: {settings.upiId}
+      {upiUri ? (
+        <div className="flex flex-col items-center gap-1 border-t border-dashed border-stone-400 pt-2 text-center text-[10px]">
+          <QrCodeBox value={upiUri} size={96} alt="UPI Payment QR" />
+          <div>Scan &amp; Pay: {settings.upiId}</div>
         </div>
       ) : null}
 

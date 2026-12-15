@@ -11,8 +11,9 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   upiId: 'spicekitchen@upi',
   heroBanner: 'Freshly Brewed Chai & Crispy Chaats — Order Straight from Our Counter Tablet!',
   voiceEnabled: true,
+  voiceLocale: 'en-IN',
   voiceTemplate:
-    'Attention please! Order {orderId} for {customerName} is ready at the counter. Thank you!',
+    'Attention please! Token {token} for {customerName} is ready at the counter. Thank you!',
   voiceRate: 0.95,
   staffPin: '1234',
   requirePin: true,
@@ -235,3 +236,18 @@ export const QUICK_NOTE_CHIPS_BY_SECTION: Record<string, string[]> = {
 export function getQuickNoteChips(section: string): string[] {
   return QUICK_NOTE_CHIPS_BY_SECTION[section] ?? QUICK_NOTE_CHIPS_BY_SECTION.default;
 }
+
+export const BEVERAGE_SECTIONS = new Set([
+  'Tea',
+  'Coffee',
+  'Hot Drinks & Milo',
+  'Flavoured Milks',
+  'Thick Shakes',
+  'Mojitos',
+  'Fresh Juices',
+]);
+
+export function isBeverageSection(section: string): boolean {
+  return BEVERAGE_SECTIONS.has(section);
+}
+

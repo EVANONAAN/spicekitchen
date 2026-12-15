@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { metric } from '@vercel/functions';
-import { deleteMenuItem, updateMenuItem } from '@/lib/db';
+import { isStaffAuthorized } from '@/lib/auth';
+import { deleteMenuItem, getSettings, updateMenuItem } from '@/lib/db';
 import type { MenuItem } from '@/lib/types';
 
 export async function PATCH(
@@ -8,6 +9,11 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const settings = await getSettings();
+    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
+      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
+    }
+
     const { id } = await context.params;
     const patch = (await req.json()) as Partial<MenuItem>;
     const item = await updateMenuItem(id, patch);
@@ -26,10 +32,15 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const settings = await getSettings();
+    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
+      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
+    }
+
     const { id } = await context.params;
     const deleted = await deleteMenuItem(id);
     if (!deleted) {

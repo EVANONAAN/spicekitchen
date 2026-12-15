@@ -32,9 +32,16 @@ export type OrderStatus =
   | 'cancelled';
 
 export type PaymentStatus = 'unpaid' | 'paid';
-export type PaymentMethod = 'cash' | 'upi' | 'card' | null;
+export type PaymentMethod = 'cash' | 'upi' | 'card' | 'split' | null;
 export type OrderSource = 'kiosk' | 'pos' | 'website';
 export type OrderType = 'dine-in' | 'takeaway';
+export type VoiceLocale = 'en-IN' | 'ta-IN' | 'hi-IN';
+
+export interface PaymentSplit {
+  cash: number;
+  upi: number;
+  card: number;
+}
 
 export interface Order {
   id: string;
@@ -44,10 +51,12 @@ export interface Order {
   readyAt: string | null;
   customerName: string;
   customerPhone?: string;
+  tableLabel?: string;
   orderType: OrderType;
   source: OrderSource;
   items: OrderItem[];
   orderNote: string;
+  cancelReason?: string;
   subtotal: number;
   discount: number;
   taxRate: number;
@@ -56,7 +65,17 @@ export interface Order {
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod;
+  paymentSplit?: PaymentSplit;
   voiceAnnouncedCount: number;
+}
+
+export interface CustomerLoyalty {
+  phone: string;
+  name: string;
+  visits: number;
+  totalSpent: number;
+  lastOrderId: string;
+  lastVisitAt: string;
 }
 
 export interface ShopSettings {
@@ -70,6 +89,7 @@ export interface ShopSettings {
   upiId: string;
   heroBanner: string;
   voiceEnabled: boolean;
+  voiceLocale: VoiceLocale;
   voiceTemplate: string;
   voiceRate: number;
   staffPin: string;

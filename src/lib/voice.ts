@@ -1,6 +1,15 @@
-import type { Order } from './types';
+import type { Order, VoiceLocale } from './types';
 
 let sharedAudioCtx: AudioContext | null = null;
+
+interface QueuedAnnouncement {
+  text: string;
+  rate: number;
+  locale: VoiceLocale;
+}
+
+const announcementQueue: QueuedAnnouncement[] = [];
+let isSpeaking = false;
 
 export function unlockAudio(): boolean {
   if (typeof window === 'undefined') return false;
@@ -40,7 +49,7 @@ export function playAttentionChime(): void {
     }
 
     const now = sharedAudioCtx.currentTime;
-    const notes = [587.33, 880, 1174.66]; // D5 -> A5 -> D6 warm café chime
+    const notes = [587.33, 880, 1174.66]; // D5 -> A5 -> D6
 
     notes.forEach((freq, idx) => {
       if (!sharedAudioCtx) return;
@@ -64,7 +73,6 @@ export function playAttentionChime(): void {
 }
 
 function formatSpokenOrderId(orderId: string): string {
-  // Turns "SK-104" into "S K 1 0 4" so speech synthesis pronounces it clearly
   return orderId.replace(/-/g, ' ').split('').join(' ');
 }
 
@@ -80,42 +88,80 @@ export function buildAnnouncementText(
     .replaceAll('{customerName}', name);
 }
 
-export function speakText(text: string, rate = 0.95): boolean {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return false;
-  }
-  try {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = rate;
-    utterance.pitch = 1.02;
-    utterance.volume = 1;
+function pickVoice(voices: SpeechSynthesisVoice[], locale: VoiceLocale): SpeechSynthesisVoice | undefined {
+  const langPrefix = locale.split('-')[0];
+  return (
+    voices.find((v) => v.lang.toLowerCase() === locale.toLowerCase()) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix.toLowerCase())) ||
+    voices.find((v) => v.lang === 'en-IN') ||
+    voices.find((v) => v.lang.startsWith('en-')) ||
+    voices[0]
+  );
+}
 
-    const voices = window.speechSynthesis.getVoices();
-    const preferred =
-      voices.find((v) => v.lang === 'en-IN') ||
-      voices.find((v) => v.lang.startsWith('en-')) ||
-      voices[0];
-    if (preferred) {
-      utterance.voice = preferred;
+function processQueue(): void {
+  if (isSpeaking || announcementQueue.length === 0) return;
+  if (typeof window === 'undefined') {
+    announcementQueue.length = 0;
+    return;
+  }
+
+  const next = announcementQueue.shift();
+  if (!next) return;
+
+  isSpeaking = true;
+  playAttentionChime();
+
+  setTimeout(() => {
+    if (!('speechSynthesis' in window)) {
+      isSpeaking = false;
+      processQueue();
+      return;
     }
 
-    window.speechSynthesis.speak(utterance);
-    return true;
-  } catch {
-    return false;
-  }
+    try {
+      const utterance = new SpeechSynthesisUtterance(next.text);
+      utterance.lang = next.locale;
+      utterance.rate = next.rate;
+      utterance.pitch = 1.02;
+      utterance.volume = 1;
+
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = pickVoice(voices, next.locale);
+      if (preferred) {
+        utterance.voice = preferred;
+      }
+
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(watchdog);
+        isSpeaking = false;
+        setTimeout(processQueue, 250);
+      };
+
+      // Safety watchdog in case a mobile browser fails to fire onend
+      const watchdog = setTimeout(finish, 12000);
+      utterance.onend = finish;
+      utterance.onerror = finish;
+
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      isSpeaking = false;
+      setTimeout(processQueue, 250);
+    }
+  }, 380);
 }
 
 export function announceOrderReady(
   order: Pick<Order, 'id' | 'tokenNumber' | 'customerName'>,
   template: string,
-  rate = 0.95
+  rate = 0.95,
+  locale: VoiceLocale = 'en-IN'
 ): string {
-  playAttentionChime();
   const text = buildAnnouncementText(order, template);
-  setTimeout(() => {
-    speakText(text, rate);
-  }, 380);
+  announcementQueue.push({ text, rate, locale });
+  processQueue();
   return text;
 }

@@ -1,12 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   BellRing,
   CheckCircle2,
+  Clock,
   Coffee,
   Lock,
   Minus,
+  Phone,
   Plus,
   Search,
   ShoppingBag,
@@ -19,6 +28,7 @@ import {
 } from 'lucide-react';
 import { AppNav } from '@/components/AppNav';
 import { DietaryDot } from '@/components/DietaryDot';
+import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
 import {
   broadcastSync,
   fetchMenu,
@@ -30,20 +40,53 @@ import {
   type PublicShopSettings,
 } from '@/lib/client-api';
 import { DEFAULT_SETTINGS, getQuickNoteChips, SECTION_ORDER } from '@/lib/menu-seed';
-import type { DietaryType, MenuItem, Order, OrderItem, OrderType } from '@/lib/types';
+import type {
+  CustomerLoyalty,
+  DietaryType,
+  MenuItem,
+  Order,
+  OrderItem,
+  OrderType,
+} from '@/lib/types';
 import { announceOrderReady, unlockAudio } from '@/lib/voice';
 
 interface CartLine extends OrderItem {
   lineKey: string;
 }
 
+function subscribeNoop() {
+  return () => {};
+}
+
+function getTableParamSnapshot(): string {
+  if (typeof window === 'undefined') return '';
+  const raw = new URLSearchParams(window.location.search).get('table');
+  if (!raw) return '';
+  const clean = raw.trim();
+  return clean ? (clean.toLowerCase().startsWith('table') ? clean : `Table ${clean}`) : '';
+}
+
+function getEmptySnapshot(): string {
+  return '';
+}
+
 export default function KioskPage() {
+  const tableLabel = useSyncExternalStore(
+    subscribeNoop,
+    getTableParamSnapshot,
+    getEmptySnapshot
+  );
+
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
 
   const [kioskLocked, setKioskLocked] = useState(false);
+  const [holdProgress, setHoldProgress] = useState(0);
+  const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [search, setSearch] = useState('');
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryType>('all');
@@ -59,10 +102,13 @@ export default function KioskPage() {
   // Cart & checkout state
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
   const [orderType, setOrderType] = useState<OrderType>('dine-in');
   const [orderNote, setOrderNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
+  const [placedLoyalty, setPlacedLoyalty] = useState<CustomerLoyalty | null>(null);
+  const [confirmCountdown, setConfirmCountdown] = useState(10);
   const [errorMsg, setErrorMsg] = useState('');
 
   // Voice Ready Popup state
@@ -81,7 +127,8 @@ export default function KioskPage() {
       const spokenText = announceOrderReady(
         order,
         settings.voiceTemplate,
-        settings.voiceRate
+        settings.voiceRate,
+        settings.voiceLocale
       );
       setReadyPopupOrder({ order, spokenText });
       if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
@@ -89,20 +136,27 @@ export default function KioskPage() {
         setReadyPopupOrder(null);
       }, 18000);
     },
-    [settings.voiceEnabled, settings.voiceRate, settings.voiceTemplate]
+    [
+      settings.voiceEnabled,
+      settings.voiceLocale,
+      settings.voiceRate,
+      settings.voiceTemplate,
+    ]
   );
 
   const loadOrders = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
     if (inFlightPollRef.current) return;
     inFlightPollRef.current = true;
     const mySeq = ++pollSeqRef.current;
     try {
-      const latest = await fetchOrders(100);
+      const latest = await fetchOrders(120, 'active');
       if (mySeq !== pollSeqRef.current) return;
       setOrders(latest);
 
       if (announcedMapRef.current === null) {
-        // Initialize baseline on first load so historical ready orders don't blast immediately
         const map = new Map<string, number>();
         for (const o of latest) {
           if (o.status === 'ready') {
@@ -152,6 +206,13 @@ export default function KioskPage() {
       void loadOrders();
     }, 2000);
 
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadOrders();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const unsubscribe = subscribeSync((reason) => {
       if (reason === 'orders') void loadOrders();
       if (reason === 'menu' || reason === 'settings') void loadStaticData();
@@ -160,10 +221,85 @@ export default function KioskPage() {
     return () => {
       clearTimeout(initTimer);
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
       unsubscribe();
       if (popupTimerRef.current) clearTimeout(popupTimerRef.current);
+      if (holdIntervalRef.current) clearInterval(holdIntervalRef.current);
+      void wakeLockRef.current?.release().catch(() => {});
     };
   }, [loadOrders, loadStaticData]);
+
+  // Wake Lock management when Tablet Lock Mode is active
+  useEffect(() => {
+    let active = true;
+    async function syncWakeLock() {
+      if (kioskLocked && 'wakeLock' in navigator) {
+        try {
+          const lock = await (
+            navigator as Navigator & {
+              wakeLock: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+            }
+          ).wakeLock.request('screen');
+          if (active) {
+            wakeLockRef.current = lock;
+          } else {
+            await lock.release();
+          }
+        } catch {
+          // Wake Lock optional on unsupported browsers
+        }
+      } else if (!kioskLocked && wakeLockRef.current) {
+        await wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+    }
+    void syncWakeLock();
+    return () => {
+      active = false;
+    };
+  }, [kioskLocked]);
+
+  // 10-second auto-reset countdown on Order Confirmation Modal
+  useEffect(() => {
+    if (!placedOrder) return;
+    const t = setInterval(() => {
+      setConfirmCountdown((prev) => {
+        if (prev <= 1) {
+          setPlacedOrder(null);
+          setPlacedLoyalty(null);
+          setActiveSection('All');
+          setSearch('');
+          return 10;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [placedOrder]);
+
+  function startHoldUnlock() {
+    if (holdIntervalRef.current) clearInterval(holdIntervalRef.current);
+    const started = Date.now();
+    holdIntervalRef.current = setInterval(() => {
+      const elapsed = Date.now() - started;
+      const pct = Math.min(100, Math.round((elapsed / 3000) * 100));
+      setHoldProgress(pct);
+      if (pct >= 100) {
+        if (holdIntervalRef.current) clearInterval(holdIntervalRef.current);
+        holdIntervalRef.current = null;
+        setHoldProgress(0);
+        setKioskLocked(false);
+      }
+    }, 50);
+  }
+
+  function cancelHoldUnlock() {
+    if (holdIntervalRef.current) {
+      clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+    setHoldProgress(0);
+  }
 
   const sections = useMemo(() => {
     const present = new Set(menu.filter((m) => !m.isAddon).map((m) => m.section));
@@ -190,7 +326,7 @@ export default function KioskPage() {
   }, [menu, activeSection, dietaryFilter, search]);
 
   const readyOrders = useMemo(
-    () => orders.filter((o) => o.status === 'ready').slice(0, 6),
+    () => orders.filter((o) => o.status === 'ready').slice(0, 8),
     [orders]
   );
 
@@ -198,6 +334,24 @@ export default function KioskPage() {
     () => orders.filter((o) => o.status === 'pending' || o.status === 'preparing').length,
     [orders]
   );
+
+  const estimatedWaitMins = Math.max(3, activeKitchenCount * 2 + 2);
+
+  const upsellItems = useMemo(() => {
+    const hasBeverage = cart.some(
+      (c) => c.section === 'Tea' || c.section === 'Coffee'
+    );
+    if (!hasBeverage) return [];
+    const cartIds = new Set(cart.map((c) => c.menuItemId));
+    return menu
+      .filter(
+        (m) =>
+          m.available &&
+          !cartIds.has(m.id) &&
+          ['Vada Pav', 'Classic Bread Omelette', 'Peri Peri Fries'].includes(m.name)
+      )
+      .slice(0, 3);
+  }, [cart, menu]);
 
   const cartSubtotal = useMemo(
     () => cart.reduce((sum, line) => sum + line.price * line.qty, 0),
@@ -207,7 +361,10 @@ export default function KioskPage() {
     () => Math.round(((cartSubtotal * settings.gstRate) / 100) * 100) / 100,
     [cartSubtotal, settings.gstRate]
   );
-  const cartTotal = useMemo(() => Math.round((cartSubtotal + cartTax) * 100) / 100, [cartSubtotal, cartTax]);
+  const cartTotal = useMemo(
+    () => Math.round((cartSubtotal + cartTax) * 100) / 100,
+    [cartSubtotal, cartTax]
+  );
 
   function openCustomizeModal(item: MenuItem) {
     if (!item.available) return;
@@ -227,7 +384,11 @@ export default function KioskPage() {
   }
 
   function relevantAddonsForItem(item: MenuItem): MenuItem[] {
-    if (item.section.toLowerCase().includes('sandwich') || item.section === 'Pizza' || item.section.includes('Burger')) {
+    if (
+      item.section.toLowerCase().includes('sandwich') ||
+      item.section === 'Pizza' ||
+      item.section.includes('Burger')
+    ) {
       return addons.filter((a) => a.name.toLowerCase().includes('cheese'));
     }
     if (item.section === 'Momos & Wraps') {
@@ -338,6 +499,8 @@ export default function KioskPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           customerName: customerName.trim() || 'Counter Guest',
+          customerPhone: customerPhone.trim() || undefined,
+          tableLabel: tableLabel || undefined,
           orderType,
           source: 'kiosk',
           orderNote: orderNote.trim(),
@@ -356,12 +519,18 @@ export default function KioskPage() {
         const data = (await res.json()) as { error?: string };
         throw new Error(data.error || 'Could not place order');
       }
-      const data = (await res.json()) as { order: Order };
+      const data = (await res.json()) as {
+        order: Order;
+        customerLoyalty?: CustomerLoyalty | null;
+      };
       pollSeqRef.current += 1;
       setOrders((prev) => [data.order, ...prev.filter((o) => o.id !== data.order.id)]);
+      setConfirmCountdown(10);
       setPlacedOrder(data.order);
+      setPlacedLoyalty(data.customerLoyalty ?? null);
       setCart([]);
       setCustomerName('');
+      setCustomerPhone('');
       setOrderNote('');
       broadcastSync('orders');
       void loadOrders();
@@ -371,6 +540,16 @@ export default function KioskPage() {
       setSubmitting(false);
     }
   }
+
+  const placedUpiUri =
+    placedOrder && settings.upiId
+      ? buildUpiUri({
+          upiId: settings.upiId,
+          shopName: settings.shopName,
+          amount: placedOrder.total,
+          orderId: placedOrder.id,
+        })
+      : '';
 
   return (
     <div className="min-h-screen bg-[#FFF8F6]">
@@ -384,8 +563,14 @@ export default function KioskPage() {
               <Coffee className="h-5 w-5" />
             </span>
             <div>
-              <div className="font-display text-lg font-bold tracking-wide text-white">
-                {settings.shopName} &bull; COUNTER TABLET
+              <div className="flex flex-wrap items-center gap-2 font-display text-lg font-bold tracking-wide text-white">
+                <span>
+                  {settings.shopName} &bull; {tableLabel ? tableLabel.toUpperCase() : 'COUNTER TABLET'}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 font-sans text-[11px] font-bold text-[#FAC50F]">
+                  <Clock className="h-3 w-3" />
+                  Est. ~{estimatedWaitMins} mins
+                </span>
               </div>
               <div className="text-xs text-white/85">
                 Tap items to add sugar, ice &amp; spice notes &bull; {activeKitchenCount} orders in
@@ -400,7 +585,7 @@ export default function KioskPage() {
                 unlockAudio();
                 setAudioUnlocked(true);
                 triggerReadyAlert(
-                  { id: 'SK-101', tokenNumber: 101, customerName: 'Guest' } as Order,
+                  { id: 'SK-101', tokenNumber: 1, customerName: 'Guest' } as Order,
                   true
                 );
               }}
@@ -418,31 +603,51 @@ export default function KioskPage() {
               <span>{audioUnlocked ? 'Voice Alerts Active (Test)' : 'Tap to Enable Voice Alerts'}</span>
             </button>
 
-            <button
-              onClick={() => setKioskLocked((prev) => !prev)}
-              className="flex items-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20"
-              title="Hide top website/admin navigation on counter tablet"
-            >
-              {kioskLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-              <span>{kioskLocked ? 'Exit Tablet Lock' : 'Lock Tablet Mode'}</span>
-            </button>
+            {kioskLocked ? (
+              <button
+                onPointerDown={startHoldUnlock}
+                onPointerUp={cancelHoldUnlock}
+                onPointerLeave={cancelHoldUnlock}
+                onPointerCancel={cancelHoldUnlock}
+                className="relative overflow-hidden rounded-xl border border-white/30 bg-white/15 px-3.5 py-2 text-xs font-bold text-white select-none"
+                title="Press and hold for 3 seconds to unlock"
+              >
+                <span
+                  style={{ width: `${holdProgress}%` }}
+                  className="absolute inset-y-0 left-0 bg-[#FAC50F]/40 transition-none"
+                />
+                <span className="relative flex items-center gap-1.5">
+                  <Unlock className="h-4 w-4" />
+                  {holdProgress > 0 ? `Hold (${holdProgress}%)` : 'Hold 3s to Exit Lock'}
+                </span>
+              </button>
+            ) : (
+              <button
+                onClick={() => setKioskLocked(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20"
+                title="Hide top navigation and keep screen awake on counter tablet"
+              >
+                <Lock className="h-4 w-4" />
+                <span>Lock Tablet Mode</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Live Ready Orders Ticker */}
+        {/* Persistent Now Serving Board */}
         {readyOrders.length > 0 ? (
-          <div className="border-t border-white/10 bg-emerald-900/60 px-4 py-2 sm:px-6">
+          <div className="border-t border-white/15 bg-emerald-900/75 px-4 py-2.5 sm:px-6">
             <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-2 text-xs">
               <span className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-emerald-200">
                 <BellRing className="h-3.5 w-3.5 animate-bounce" />
-                Ready for Pickup:
+                Now Serving:
               </span>
               {readyOrders.map((o) => (
                 <span
                   key={o.id}
                   className="rounded-lg bg-emerald-400/20 px-2.5 py-1 font-mono font-bold text-emerald-100 ring-1 ring-emerald-400/40"
                 >
-                  {o.id} ({o.customerName})
+                  Token #{o.tokenNumber} &bull; {o.customerName}
                 </span>
               ))}
             </div>
@@ -450,11 +655,10 @@ export default function KioskPage() {
         ) : null}
       </div>
 
-      {/* Main Split Layout: Menu Left + Cart Right */}
+      {/* Main Split Layout */}
       <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
         {/* Menu Area */}
         <div className="lg:col-span-8">
-          {/* Search + Dietary */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="relative flex-1">
               <Search className="absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#916E71]" />
@@ -474,7 +678,7 @@ export default function KioskPage() {
                   className={`rounded-2xl px-3.5 py-3 text-xs font-bold capitalize transition ${
                     dietaryFilter === type
                       ? 'bg-[#C30B12] text-white'
-                      : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
+                      : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
                   }`}
                 >
                   {type === 'all' ? 'All' : type}
@@ -483,14 +687,13 @@ export default function KioskPage() {
             </div>
           </div>
 
-          {/* Section Tabs */}
           <div className="mt-4 flex gap-2 overflow-x-auto pb-2">
             <button
               onClick={() => setActiveSection('All')}
               className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
                 activeSection === 'All'
                   ? 'bg-[#C30B12] text-white shadow-sm'
-                  : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
+                  : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
               }`}
             >
               All Menu
@@ -502,7 +705,7 @@ export default function KioskPage() {
                 className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
                   activeSection === sec
                     ? 'bg-[#C30B12] text-white shadow-sm'
-                    : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
+                    : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
                 }`}
               >
                 {sec}
@@ -510,7 +713,6 @@ export default function KioskPage() {
             ))}
           </div>
 
-          {/* Menu Grid */}
           {loading ? (
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               {Array.from({ length: 6 }).map((_, i) => (
@@ -551,7 +753,7 @@ export default function KioskPage() {
                       <>
                         <button
                           onClick={() => openCustomizeModal(item)}
-                          className="flex-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2.5 text-xs font-bold text-[#C30B12] transition hover:border-[#C30B12] hover:bg-[#FFF7E8]"
+                          className="flex-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2.5 text-xs font-bold text-[#C30B12] transition hover:border-[#C30B12] hover:bg-[#FFF1EE]"
                         >
                           + Customize (Sugar/Ice/Note)
                         </button>
@@ -587,7 +789,6 @@ export default function KioskPage() {
               </span>
             </div>
 
-            {/* Dine-in / Takeaway Toggle */}
             <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-[#FFF8F6] p-1">
               {(['dine-in', 'takeaway'] as const).map((type) => (
                 <button
@@ -604,7 +805,7 @@ export default function KioskPage() {
               ))}
             </div>
 
-            <div className="mt-3">
+            <div className="mt-3 space-y-2">
               <input
                 type="text"
                 value={customerName}
@@ -612,10 +813,21 @@ export default function KioskPage() {
                 placeholder="Your Name (for Voice Call Pickup)"
                 className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm font-medium text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
               />
+              <div className="relative">
+                <Phone className="absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#916E71]" />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="Mobile (Optional • Earn 10th Chai Free)"
+                  className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] py-2 pr-3.5 pl-9 text-xs font-medium text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
+                />
+              </div>
             </div>
 
             {/* Cart Lines */}
-            <div className="mt-4 max-h-72 space-y-2.5 overflow-y-auto pr-1">
+            <div className="mt-4 max-h-64 space-y-2.5 overflow-y-auto pr-1">
               {cart.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#ECCACA] bg-[#FFF8F6]/60 p-6 text-center text-xs text-[#7D5B5E]">
                   Tap any Tea, Chaat, or Snack to add it to your counter order.
@@ -687,6 +899,27 @@ export default function KioskPage() {
               )}
             </div>
 
+            {/* Smart Cart Upsells */}
+            {upsellItems.length > 0 ? (
+              <div className="mt-3 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#8F2800]">
+                  Pair with your Chai / Coffee
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {upsellItems.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => quickAdd(u)}
+                      className="rounded-xl border border-[#F7941D]/50 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#1B1112] hover:bg-[#FFEBD2]"
+                    >
+                      + {u.name} ({formatINR(u.price)})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             {cart.length > 0 ? (
               <div className="mt-3">
                 <input
@@ -699,7 +932,6 @@ export default function KioskPage() {
               </div>
             ) : null}
 
-            {/* Totals */}
             <div className="mt-4 space-y-1.5 border-t border-[#FFF1EE] pt-3 text-sm">
               <div className="flex justify-between text-[#6B4C4E]">
                 <span>Subtotal</span>
@@ -763,7 +995,6 @@ export default function KioskPage() {
             </div>
 
             <div className="max-h-[70vh] space-y-5 overflow-y-auto p-6">
-              {/* Quantity */}
               <div className="flex items-center justify-between rounded-2xl border border-[#FFF1EE] bg-[#FFF8F6] px-4 py-3">
                 <span className="text-sm font-bold text-[#1B1112]">Quantity</span>
                 <div className="flex items-center gap-3">
@@ -783,7 +1014,6 @@ export default function KioskPage() {
                 </div>
               </div>
 
-              {/* Quick Sugar / Ice / Spice Note Chips */}
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-[#6B4C4E]">
                   Customize Preferences (Tap to Select)
@@ -809,7 +1039,6 @@ export default function KioskPage() {
                 </div>
               </div>
 
-              {/* Relevant Add-ons */}
               {relevantAddonsForItem(customizingItem).length > 0 ? (
                 <div>
                   <label className="text-xs font-bold uppercase tracking-wider text-[#6B4C4E]">
@@ -842,7 +1071,6 @@ export default function KioskPage() {
                 </div>
               ) : null}
 
-              {/* Custom Note */}
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-[#6B4C4E]">
                   Special Note for Team
@@ -882,24 +1110,38 @@ export default function KioskPage() {
         </div>
       ) : null}
 
-      {/* Order Placed Confirmation Modal */}
+      {/* Order Placed Confirmation Modal with UPI QR + 10s Auto-Reset */}
       {placedOrder ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-              <CheckCircle2 className="h-9 w-9" />
+          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="h-8 w-8" />
             </div>
-            <div className="mt-3 text-xs font-bold uppercase tracking-widest text-emerald-700">
+            <div className="mt-2 text-xs font-bold uppercase tracking-widest text-emerald-700">
               Sent to Kitchen Team
             </div>
             <h3 className="mt-1 font-display text-3xl font-bold text-[#1B1112]">
-              Order {placedOrder.id}
+              Token #{placedOrder.tokenNumber}
             </h3>
-            <p className="mt-1 text-xs text-[#6B4C4E]">{formatDateTime(placedOrder.createdAt)}</p>
+            <p className="font-mono text-xs text-[#6B4C4E]">
+              {placedOrder.id} &bull; {formatDateTime(placedOrder.createdAt)}
+            </p>
 
-            <div className="mt-4 rounded-2xl bg-[#FFF8F6] p-4 text-left text-xs">
-              <div className="mb-2 flex justify-between font-bold text-[#1B1112]">
-                <span>Guest: {placedOrder.customerName}</span>
+            {placedLoyalty ? (
+              <div className="mt-3 rounded-xl border border-[#F7941D]/50 bg-[#FFF7E8] px-3 py-2 text-xs font-bold text-[#8F2800]">
+                Loyalty Visit #{placedLoyalty.visits} recorded!{' '}
+                {placedLoyalty.visits % 10 === 0
+                  ? 'You unlocked a FREE Masala Tea reward!'
+                  : `${10 - (placedLoyalty.visits % 10)} more visits for a free tea!`}
+              </div>
+            ) : null}
+
+            <div className="mt-3 rounded-2xl bg-[#FFF8F6] p-3.5 text-left text-xs">
+              <div className="mb-1.5 flex justify-between font-bold text-[#1B1112]">
+                <span>
+                  Guest: {placedOrder.customerName}
+                  {placedOrder.tableLabel ? ` (${placedOrder.tableLabel})` : ''}
+                </span>
                 <span className="font-mono">{formatINR(placedOrder.total)}</span>
               </div>
               <ul className="space-y-1 text-[#5C3A3D]">
@@ -914,19 +1156,36 @@ export default function KioskPage() {
               </ul>
             </div>
 
-            <div className="mt-4 flex items-center justify-center gap-2 rounded-2xl bg-[#FFF7E8] px-4 py-3 text-xs font-semibold text-[#8F2800]">
+            {placedUpiUri ? (
+              <div className="mt-3 flex flex-col items-center rounded-2xl border border-[#F1D8D6] bg-white p-3">
+                <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#C30B12]">
+                  Pay via UPI ({formatINR(placedOrder.total)})
+                </div>
+                <QrCodeBox value={placedUpiUri} size={130} alt="Scan to pay via UPI" />
+                <div className="mt-1 font-mono text-[10px] text-[#6B4C4E]">
+                  {settings.upiId}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="mt-3 flex items-center justify-center gap-2 rounded-2xl bg-[#FFF7E8] px-4 py-2.5 text-xs font-semibold text-[#8F2800]">
               <Volume2 className="h-4 w-4 shrink-0 text-[#C30B12]" />
               <span>
-                Please wait near the counter. This tablet will call out{' '}
-                <strong>{placedOrder.id}</strong> when your order is ready!
+                Listen for <strong>Token #{placedOrder.tokenNumber}</strong> when your order is
+                ready!
               </span>
             </div>
 
             <button
-              onClick={() => setPlacedOrder(null)}
-              className="mt-5 w-full rounded-2xl bg-[#C30B12] py-3.5 text-sm font-bold text-white hover:bg-[#9B080E]"
+              onClick={() => {
+                setPlacedOrder(null);
+                setPlacedLoyalty(null);
+                setActiveSection('All');
+                setSearch('');
+              }}
+              className="mt-4 w-full rounded-2xl bg-[#C30B12] py-3 text-sm font-bold text-white hover:bg-[#9B080E]"
             >
-              Done &bull; Start Next Order
+              Done &bull; Next Order (Auto-closes in {confirmCountdown}s)
             </button>
           </div>
         </div>
@@ -946,7 +1205,8 @@ export default function KioskPage() {
                     Order Ready for Pickup
                   </div>
                   <div className="font-display text-3xl font-bold text-white">
-                    {readyPopupOrder.order.id} &bull; {readyPopupOrder.order.customerName}
+                    Token #{readyPopupOrder.order.tokenNumber} &bull;{' '}
+                    {readyPopupOrder.order.customerName}
                   </div>
                   <p className="mt-1 text-xs text-emerald-100/85">
                     {readyPopupOrder.spokenText}

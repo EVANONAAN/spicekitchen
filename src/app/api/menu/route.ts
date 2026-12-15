@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { listMenuItems, resetDemoMenu, upsertMenuItem } from '@/lib/db';
+import { isStaffAuthorized } from '@/lib/auth';
+import {
+  getSettings,
+  listMenuItems,
+  resetDemoMenu,
+  setSectionAvailability,
+  upsertMenuItem,
+} from '@/lib/db';
 import type { DietaryType } from '@/lib/types';
 
 export async function GET() {
@@ -8,7 +15,12 @@ export async function GET() {
     const items = await listMenuItems();
     return NextResponse.json(
       { items },
-      { headers: { 'Cache-Control': 'no-store' } }
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+          'CDN-Cache-Control': 'no-store',
+        },
+      }
     );
   } catch (error) {
     console.error('GET /api/menu error:', error);
@@ -19,6 +31,11 @@ export async function GET() {
 export async function POST(req: Request) {
   const startedAt = performance.now();
   try {
+    const settings = await getSettings();
+    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
+      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
+    }
+
     const body = (await req.json()) as {
       action?: string;
       id?: string;
@@ -37,6 +54,15 @@ export async function POST(req: Request) {
     if (body.action === 'restore_seed') {
       const items = await resetDemoMenu();
       metric('menu.updated', 1, { outcome: 'success', action: 'restore_seed' });
+      return NextResponse.json({ items });
+    }
+
+    if (body.action === 'set_section_availability' && body.section?.trim()) {
+      const items = await setSectionAvailability(
+        body.section.trim(),
+        Boolean(body.available)
+      );
+      metric('menu.updated', 1, { outcome: 'success', action: 'section_toggle' });
       return NextResponse.json({ items });
     }
 
