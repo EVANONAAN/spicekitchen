@@ -373,21 +373,21 @@ export default function KioskPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF6F0]">
+    <div className="min-h-screen bg-[#FFF8F6]">
       {!kioskLocked ? <AppNav shopName={settings.shopName} /> : null}
 
       {/* Kiosk Top Bar */}
-      <div className="border-b border-[#E7DDD0] bg-[#2A1B12] text-amber-100">
+      <div className="border-b border-[#F1D8D6] bg-[#C30B12] text-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-400 text-[#2A1B12]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#FAC50F] text-[#C30B12]">
               <Coffee className="h-5 w-5" />
             </span>
             <div>
-              <div className="font-display text-lg font-bold tracking-wide text-amber-200">
+              <div className="font-display text-lg font-bold tracking-wide text-white">
                 {settings.shopName} &bull; COUNTER TABLET
               </div>
-              <div className="text-xs text-amber-200/75">
+              <div className="text-xs text-white/85">
                 Tap items to add sugar, ice &amp; spice notes &bull; {activeKitchenCount} orders in
                 kitchen
               </div>
@@ -407,7 +407,7 @@ export default function KioskPage() {
               className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                 audioUnlocked
                   ? 'bg-emerald-600 text-white hover:bg-emerald-500'
-                  : 'animate-pulse bg-amber-400 text-[#2A1B12] hover:bg-amber-300'
+                  : 'animate-pulse bg-[#FAC50F] text-[#C30B12] hover:bg-[#F7941D]'
               }`}
             >
               {audioUnlocked ? (
@@ -420,7 +420,7 @@ export default function KioskPage() {
 
             <button
               onClick={() => setKioskLocked((prev) => !prev)}
-              className="flex items-center gap-1.5 rounded-xl border border-amber-200/30 bg-white/10 px-3.5 py-2 text-xs font-bold text-amber-100 hover:bg-white/20"
+              className="flex items-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/20"
               title="Hide top website/admin navigation on counter tablet"
             >
               {kioskLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
@@ -457,13 +457,13 @@ export default function KioskPage() {
           {/* Search + Dietary */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <div className="relative flex-1">
-              <Search className="absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#8C7A6B]" />
+              <Search className="absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#916E71]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search Tea, Coffee, Chaat, Maggi, Juice..."
-                className="w-full rounded-2xl border border-[#DFD3C3] bg-white py-3.5 pr-4 pl-11 text-sm font-medium text-[#1C1613] shadow-xs outline-none focus:border-amber-600"
+                className="w-full rounded-2xl border border-[#ECCACA] bg-white py-3.5 pr-4 pl-11 text-sm font-medium text-[#1B1112] shadow-xs outline-none focus:border-[#C30B12]"
               />
             </div>
             <div className="flex gap-1.5">
@@ -473,8 +473,8 @@ export default function KioskPage() {
                   onClick={() => setDietaryFilter(type)}
                   className={`rounded-2xl px-3.5 py-3 text-xs font-bold capitalize transition ${
                     dietaryFilter === type
-                      ? 'bg-[#2A1B12] text-amber-200'
-                      : 'border border-[#DFD3C3] bg-white text-[#5C4B3F] hover:bg-amber-50'
+                      ? 'bg-[#C30B12] text-white'
+                      : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
                   }`}
                 >
                   {type === 'all' ? 'All' : type}
@@ -489,8 +489,8 @@ export default function KioskPage() {
               onClick={() => setActiveSection('All')}
               className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
                 activeSection === 'All'
-                  ? 'bg-amber-700 text-white shadow-sm'
-                  : 'border border-[#E4D7C5] bg-white text-[#5C4B3F] hover:bg-amber-50'
+                  ? 'bg-[#C30B12] text-white shadow-sm'
+                  : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
               }`}
             >
               All Menu
@@ -501,8 +501,8 @@ export default function KioskPage() {
                 onClick={() => setActiveSection(sec)}
                 className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
                   activeSection === sec
-                    ? 'bg-amber-700 text-white shadow-sm'
-                    : 'border border-[#E4D7C5] bg-white text-[#5C4B3F] hover:bg-amber-50'
+                    ? 'bg-[#C30B12] text-white shadow-sm'
+                    : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF7E8]'
                 }`}
               >
                 {sec}
@@ -516,7 +516,7 @@ export default function KioskPage() {
               {Array.from({ length: 6 }).map((_, i) => (
                 <div
                   key={i}
-                  className="h-28 animate-pulse rounded-2xl border border-[#E7DDD0] bg-white/70"
+                  className="h-28 animate-pulse rounded-2xl border border-[#F1D8D6] bg-white/70"
                 />
               ))}
             </div>
@@ -527,7 +527,7 @@ export default function KioskPage() {
                   key={item.id}
                   className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
                     item.available
-                      ? 'border-[#E7DDD0] bg-white shadow-xs hover:border-amber-500'
+                      ? 'border-[#F1D8D6] bg-white shadow-xs hover:border-[#F7941D]'
                       : 'border-stone-200 bg-stone-100/80 opacity-60'
                   }`}
                 >
@@ -535,15 +535,15 @@ export default function KioskPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <DietaryDot dietary={item.dietary} />
-                        <span className="text-[11px] font-semibold text-[#8C7A6B]">
+                        <span className="text-[11px] font-semibold text-[#916E71]">
                           {item.section}
                         </span>
                       </div>
-                      <span className="font-mono text-base font-bold text-[#2A1B12]">
+                      <span className="font-mono text-base font-bold text-[#C30B12]">
                         {formatINR(item.price)}
                       </span>
                     </div>
-                    <h3 className="mt-2 text-base font-bold text-[#1C1613]">{item.name}</h3>
+                    <h3 className="mt-2 text-base font-bold text-[#1B1112]">{item.name}</h3>
                   </div>
 
                   <div className="mt-4 flex items-center gap-2">
@@ -551,13 +551,13 @@ export default function KioskPage() {
                       <>
                         <button
                           onClick={() => openCustomizeModal(item)}
-                          className="flex-1 rounded-xl border border-[#DFD3C3] bg-[#FAF6F0] px-3 py-2.5 text-xs font-bold text-[#2A1B12] transition hover:border-amber-600 hover:bg-amber-50"
+                          className="flex-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2.5 text-xs font-bold text-[#C30B12] transition hover:border-[#C30B12] hover:bg-[#FFF7E8]"
                         >
                           + Customize (Sugar/Ice/Note)
                         </button>
                         <button
                           onClick={() => quickAdd(item)}
-                          className="rounded-xl bg-[#2A1B12] px-3.5 py-2.5 text-xs font-bold text-amber-200 transition hover:bg-[#3B261A]"
+                          className="rounded-xl bg-[#C30B12] px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-[#9B080E]"
                         >
                           +1 Quick
                         </button>
@@ -576,27 +576,27 @@ export default function KioskPage() {
 
         {/* Cart & Checkout Panel */}
         <div className="lg:col-span-4">
-          <div className="sticky top-20 rounded-3xl border border-[#E4D7C5] bg-white p-5 shadow-xl shadow-amber-950/5">
-            <div className="flex items-center justify-between border-b border-[#EFE6DA] pb-3.5">
+          <div className="sticky top-20 rounded-3xl border border-[#F1D8D6] bg-white p-5 shadow-xl shadow-red-950/5">
+            <div className="flex items-center justify-between border-b border-[#FFF1EE] pb-3.5">
               <div className="flex items-center gap-2">
-                <ShoppingBag className="h-5 w-5 text-amber-700" />
-                <h2 className="font-display text-xl font-bold text-[#1C1613]">Your Order</h2>
+                <ShoppingBag className="h-5 w-5 text-[#C30B12]" />
+                <h2 className="font-display text-xl font-bold text-[#1B1112]">Your Order</h2>
               </div>
-              <span className="rounded-full bg-amber-100 px-3 py-0.5 font-mono text-xs font-bold text-amber-900">
+              <span className="rounded-full bg-[#FFEBD2] px-3 py-0.5 font-mono text-xs font-bold text-[#8F2800]">
                 {cart.reduce((s, c) => s + c.qty, 0)} items
               </span>
             </div>
 
             {/* Dine-in / Takeaway Toggle */}
-            <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-[#FAF6F0] p-1">
+            <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-[#FFF8F6] p-1">
               {(['dine-in', 'takeaway'] as const).map((type) => (
                 <button
                   key={type}
                   onClick={() => setOrderType(type)}
                   className={`rounded-xl py-2 text-xs font-bold capitalize transition ${
                     orderType === type
-                      ? 'bg-[#2A1B12] text-amber-200 shadow-xs'
-                      : 'text-[#6E5C4E] hover:text-[#1C1613]'
+                      ? 'bg-[#C30B12] text-white shadow-xs'
+                      : 'text-[#6B4C4E] hover:text-[#1B1112]'
                   }`}
                 >
                   {type === 'dine-in' ? 'Drink Here (Dine-In)' : 'Parcel (Takeaway)'}
@@ -610,26 +610,26 @@ export default function KioskPage() {
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 placeholder="Your Name (for Voice Call Pickup)"
-                className="w-full rounded-xl border border-[#DFD3C3] bg-[#FAF6F0] px-3.5 py-2.5 text-sm font-medium text-[#1C1613] outline-none focus:border-amber-600 focus:bg-white"
+                className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm font-medium text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
               />
             </div>
 
             {/* Cart Lines */}
             <div className="mt-4 max-h-72 space-y-2.5 overflow-y-auto pr-1">
               {cart.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[#DFD3C3] bg-[#FAF6F0]/60 p-6 text-center text-xs text-[#7A6658]">
+                <div className="rounded-2xl border border-dashed border-[#ECCACA] bg-[#FFF8F6]/60 p-6 text-center text-xs text-[#7D5B5E]">
                   Tap any Tea, Chaat, or Snack to add it to your counter order.
                 </div>
               ) : (
                 cart.map((line) => (
                   <div
                     key={line.lineKey}
-                    className="rounded-2xl border border-[#EFE6DA] bg-[#FAF6F0]/70 p-3"
+                    className="rounded-2xl border border-[#FFF1EE] bg-[#FFF8F6]/70 p-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-sm font-bold text-[#1C1613]">{line.name}</div>
-                        <div className="font-mono text-xs text-[#6E5C4E]">
+                        <div className="text-sm font-bold text-[#1B1112]">{line.name}</div>
+                        <div className="font-mono text-xs text-[#6B4C4E]">
                           {formatINR(line.price)} each
                         </div>
                       </div>
@@ -647,7 +647,7 @@ export default function KioskPage() {
                         {line.notes.map((n) => (
                           <span
                             key={n}
-                            className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-950"
+                            className="rounded-md bg-[#FFEBD2] px-2 py-0.5 text-[10px] font-bold text-[#5C1A00]"
                           >
                             {n}
                           </span>
@@ -661,7 +661,7 @@ export default function KioskPage() {
                     ) : null}
 
                     <div className="mt-2.5 flex items-center justify-between">
-                      <div className="flex items-center gap-2 rounded-xl border border-[#DFD3C3] bg-white px-1.5 py-1">
+                      <div className="flex items-center gap-2 rounded-xl border border-[#ECCACA] bg-white px-1.5 py-1">
                         <button
                           onClick={() => updateCartQty(line.lineKey, -1)}
                           className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
@@ -678,7 +678,7 @@ export default function KioskPage() {
                           <Plus className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                      <span className="font-mono text-sm font-bold text-[#2A1B12]">
+                      <span className="font-mono text-sm font-bold text-[#C30B12]">
                         {formatINR(line.price * line.qty)}
                       </span>
                     </div>
@@ -694,26 +694,26 @@ export default function KioskPage() {
                   value={orderNote}
                   onChange={(e) => setOrderNote(e.target.value)}
                   placeholder="Overall order note (optional)"
-                  className="w-full rounded-xl border border-[#DFD3C3] bg-[#FAF6F0] px-3.5 py-2 text-xs text-[#1C1613] outline-none focus:border-amber-600 focus:bg-white"
+                  className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
                 />
               </div>
             ) : null}
 
             {/* Totals */}
-            <div className="mt-4 space-y-1.5 border-t border-[#EFE6DA] pt-3 text-sm">
-              <div className="flex justify-between text-[#6E5C4E]">
+            <div className="mt-4 space-y-1.5 border-t border-[#FFF1EE] pt-3 text-sm">
+              <div className="flex justify-between text-[#6B4C4E]">
                 <span>Subtotal</span>
                 <span className="font-mono font-semibold">{formatINR(cartSubtotal)}</span>
               </div>
               {settings.gstRate > 0 ? (
-                <div className="flex justify-between text-[#6E5C4E]">
+                <div className="flex justify-between text-[#6B4C4E]">
                   <span>GST ({settings.gstRate}%)</span>
                   <span className="font-mono font-semibold">{formatINR(cartTax)}</span>
                 </div>
               ) : null}
-              <div className="flex justify-between text-base font-bold text-[#1C1613]">
+              <div className="flex justify-between text-base font-bold text-[#1B1112]">
                 <span>Total Payable</span>
-                <span className="font-mono text-lg text-[#2A1B12]">{formatINR(cartTotal)}</span>
+                <span className="font-mono text-lg text-[#C30B12]">{formatINR(cartTotal)}</span>
               </div>
             </div>
 
@@ -726,9 +726,9 @@ export default function KioskPage() {
             <button
               onClick={() => void submitOrder()}
               disabled={cart.length === 0 || submitting}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2A1B12] py-3.5 text-sm font-bold text-amber-200 shadow-lg shadow-amber-950/15 transition hover:bg-[#3B261A] disabled:cursor-not-allowed disabled:opacity-45"
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#C30B12] py-3.5 text-sm font-bold text-white shadow-lg shadow-red-950/15 transition hover:bg-[#9B080E] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Sparkles className="h-4 w-4 text-amber-400" />
+              <Sparkles className="h-4 w-4 text-[#FAC50F]" />
               {submitting ? 'Sending Order to Kitchen...' : 'Place Order Now'}
             </button>
           </div>
@@ -739,18 +739,18 @@ export default function KioskPage() {
       {customizingItem ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
           <div className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl">
-            <div className="flex items-start justify-between border-b border-stone-200 bg-[#FAF6F0] px-6 py-4">
+            <div className="flex items-start justify-between border-b border-stone-200 bg-[#FFF8F6] px-6 py-4">
               <div>
                 <div className="flex items-center gap-2">
                   <DietaryDot dietary={customizingItem.dietary} />
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#C30B12]">
                     {customizingItem.section}
                   </span>
                 </div>
-                <h3 className="mt-1 font-display text-2xl font-bold text-[#1C1613]">
+                <h3 className="mt-1 font-display text-2xl font-bold text-[#1B1112]">
                   {customizingItem.name}
                 </h3>
-                <p className="font-mono text-sm font-bold text-[#2A1B12]">
+                <p className="font-mono text-sm font-bold text-[#C30B12]">
                   {formatINR(customizingItem.price)}
                 </p>
               </div>
@@ -764,19 +764,19 @@ export default function KioskPage() {
 
             <div className="max-h-[70vh] space-y-5 overflow-y-auto p-6">
               {/* Quantity */}
-              <div className="flex items-center justify-between rounded-2xl border border-[#EFE6DA] bg-[#FAF6F0] px-4 py-3">
-                <span className="text-sm font-bold text-[#1C1613]">Quantity</span>
+              <div className="flex items-center justify-between rounded-2xl border border-[#FFF1EE] bg-[#FFF8F6] px-4 py-3">
+                <span className="text-sm font-bold text-[#1B1112]">Quantity</span>
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => setModalQty((q) => Math.max(1, q - 1))}
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#DFD3C3] bg-white text-[#1C1613]"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#ECCACA] bg-white text-[#1B1112]"
                   >
                     <Minus className="h-4 w-4" />
                   </button>
                   <span className="w-6 text-center font-mono text-base font-bold">{modalQty}</span>
                   <button
                     onClick={() => setModalQty((q) => q + 1)}
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#DFD3C3] bg-white text-[#1C1613]"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#ECCACA] bg-white text-[#1B1112]"
                   >
                     <Plus className="h-4 w-4" />
                   </button>
@@ -785,7 +785,7 @@ export default function KioskPage() {
 
               {/* Quick Sugar / Ice / Spice Note Chips */}
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-[#6E5C4E]">
+                <label className="text-xs font-bold uppercase tracking-wider text-[#6B4C4E]">
                   Customize Preferences (Tap to Select)
                 </label>
                 <div className="mt-2.5 flex flex-wrap gap-2">
@@ -798,8 +798,8 @@ export default function KioskPage() {
                         onClick={() => toggleModalNote(chip)}
                         className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                           selected
-                            ? 'bg-[#2A1B12] text-amber-200 shadow-xs'
-                            : 'border border-[#DFD3C3] bg-white text-[#5C4B3F] hover:border-amber-500'
+                            ? 'bg-[#C30B12] text-white shadow-xs'
+                            : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:border-[#F7941D]'
                         }`}
                       >
                         {chip}
@@ -812,7 +812,7 @@ export default function KioskPage() {
               {/* Relevant Add-ons */}
               {relevantAddonsForItem(customizingItem).length > 0 ? (
                 <div>
-                  <label className="text-xs font-bold uppercase tracking-wider text-[#6E5C4E]">
+                  <label className="text-xs font-bold uppercase tracking-wider text-[#6B4C4E]">
                     Optional Add-ons
                   </label>
                   <div className="mt-2 space-y-2">
@@ -829,8 +829,8 @@ export default function KioskPage() {
                           }
                           className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left text-sm font-semibold transition ${
                             checked
-                              ? 'border-amber-600 bg-amber-50 text-amber-950'
-                              : 'border-[#E7DDD0] bg-white text-[#1C1613]'
+                              ? 'border-[#C30B12] bg-[#FFF7E8] text-[#5C1A00]'
+                              : 'border-[#F1D8D6] bg-white text-[#1B1112]'
                           }`}
                         >
                           <span>{addon.name}</span>
@@ -844,7 +844,7 @@ export default function KioskPage() {
 
               {/* Custom Note */}
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-[#6E5C4E]">
+                <label className="text-xs font-bold uppercase tracking-wider text-[#6B4C4E]">
                   Special Note for Team
                 </label>
                 <input
@@ -852,15 +852,15 @@ export default function KioskPage() {
                   value={modalCustomNote}
                   onChange={(e) => setModalCustomNote(e.target.value)}
                   placeholder="e.g. extra hot, less oil, serve together..."
-                  className="mt-2 w-full rounded-xl border border-[#DFD3C3] bg-[#FAF6F0] px-4 py-2.5 text-sm text-[#1C1613] outline-none focus:border-amber-600 focus:bg-white"
+                  className="mt-2 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-4 py-2.5 text-sm text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
                 />
               </div>
             </div>
 
             <div className="flex items-center justify-between gap-3 border-t border-stone-200 bg-stone-50 px-6 py-4">
               <div>
-                <div className="text-xs text-[#6E5C4E]">Item Total</div>
-                <div className="font-mono text-lg font-bold text-[#2A1B12]">
+                <div className="text-xs text-[#6B4C4E]">Item Total</div>
+                <div className="font-mono text-lg font-bold text-[#C30B12]">
                   {formatINR(
                     (customizingItem.price +
                       includeAddonIds.reduce(
@@ -873,7 +873,7 @@ export default function KioskPage() {
               </div>
               <button
                 onClick={confirmAddToCart}
-                className="rounded-2xl bg-[#2A1B12] px-6 py-3 text-sm font-bold text-amber-200 hover:bg-[#3B261A]"
+                className="rounded-2xl bg-[#C30B12] px-6 py-3 text-sm font-bold text-white hover:bg-[#9B080E]"
               >
                 Add to Order
               </button>
@@ -892,17 +892,17 @@ export default function KioskPage() {
             <div className="mt-3 text-xs font-bold uppercase tracking-widest text-emerald-700">
               Sent to Kitchen Team
             </div>
-            <h3 className="mt-1 font-display text-3xl font-bold text-[#1C1613]">
+            <h3 className="mt-1 font-display text-3xl font-bold text-[#1B1112]">
               Order {placedOrder.id}
             </h3>
-            <p className="mt-1 text-xs text-[#6E5C4E]">{formatDateTime(placedOrder.createdAt)}</p>
+            <p className="mt-1 text-xs text-[#6B4C4E]">{formatDateTime(placedOrder.createdAt)}</p>
 
-            <div className="mt-4 rounded-2xl bg-[#FAF6F0] p-4 text-left text-xs">
-              <div className="mb-2 flex justify-between font-bold text-[#1C1613]">
+            <div className="mt-4 rounded-2xl bg-[#FFF8F6] p-4 text-left text-xs">
+              <div className="mb-2 flex justify-between font-bold text-[#1B1112]">
                 <span>Guest: {placedOrder.customerName}</span>
                 <span className="font-mono">{formatINR(placedOrder.total)}</span>
               </div>
-              <ul className="space-y-1 text-[#5C4B3F]">
+              <ul className="space-y-1 text-[#5C3A3D]">
                 {placedOrder.items.map((item, idx) => (
                   <li key={idx}>
                     {item.qty} &times; {item.name}
@@ -914,8 +914,8 @@ export default function KioskPage() {
               </ul>
             </div>
 
-            <div className="mt-4 flex items-center justify-center gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
-              <Volume2 className="h-4 w-4 shrink-0 text-amber-700" />
+            <div className="mt-4 flex items-center justify-center gap-2 rounded-2xl bg-[#FFF7E8] px-4 py-3 text-xs font-semibold text-[#8F2800]">
+              <Volume2 className="h-4 w-4 shrink-0 text-[#C30B12]" />
               <span>
                 Please wait near the counter. This tablet will call out{' '}
                 <strong>{placedOrder.id}</strong> when your order is ready!
@@ -924,7 +924,7 @@ export default function KioskPage() {
 
             <button
               onClick={() => setPlacedOrder(null)}
-              className="mt-5 w-full rounded-2xl bg-[#2A1B12] py-3.5 text-sm font-bold text-amber-200 hover:bg-[#3B261A]"
+              className="mt-5 w-full rounded-2xl bg-[#C30B12] py-3.5 text-sm font-bold text-white hover:bg-[#9B080E]"
             >
               Done &bull; Start Next Order
             </button>

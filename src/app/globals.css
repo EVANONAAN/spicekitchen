@@ -4,6 +4,13 @@
   --font-sans: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-display: "Fraunces", "Georgia", "Times New Roman", serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
+  --sj-red: #C30B12;
+  --sj-red-bright: #ED1B23;
+  --sj-red-dark: #9B080E;
+  --sj-orange: #F7941D;
+  --sj-yellow: #FAC50F;
+  --sj-ink: #1B1112;
+  --sj-surface: #FFF8F6;
 }
 
 @theme inline {

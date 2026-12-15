@@ -45,9 +45,9 @@ export function ThermalReceiptModal({
           </button>
           <button
             onClick={() => window.print()}
-            className="flex items-center gap-2 rounded-xl bg-[#2A1B12] px-4 py-2 text-sm font-semibold text-amber-200 hover:bg-[#3B261A]"
+            className="flex items-center gap-2 rounded-xl bg-[#C30B12] px-4 py-2 text-sm font-semibold text-white hover:bg-[#9B080E]"
           >
-            <Printer className="h-4 w-4" />
+            <Printer className="h-4 w-4 text-[#FAC50F]" />
             Print Receipt
           </button>
         </div>

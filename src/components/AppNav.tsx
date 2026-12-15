@@ -15,23 +15,28 @@ export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
   const pathname = usePathname();
 
   return (
-    <header className="no-print sticky top-0 z-40 border-b border-[#E7DDD0] bg-[#FAF6F0]/95 backdrop-blur-md">
+    <header className="no-print sticky top-0 z-40 border-b border-[#F1D8D6] bg-white/95 backdrop-blur-md">
+      {/* Subtle SpiceJet Red-Orange-Gold top accent line */}
+      <div className="h-1 w-full bg-gradient-to-r from-[#C30B12] via-[#F7941D] to-[#FAC50F]" />
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <Link href="/" className="flex items-center gap-2.5 group">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2A1B12] text-amber-300 shadow-sm transition-transform group-hover:scale-105">
+        <Link href="/" className="group flex items-center gap-2.5">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#C30B12] text-[#FAC50F] shadow-sm transition-transform group-hover:scale-105">
             <Coffee className="h-5 w-5" />
           </span>
           <div>
-            <div className="font-display text-lg font-bold tracking-tight text-[#1C1613]">
+            <div className="font-display text-lg font-bold tracking-tight text-[#C30B12]">
               {shopName}
             </div>
-            <div className="text-[11px] font-medium uppercase tracking-widest text-[#7A6658]">
-              Chai • Chaats • Counter POS
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[#6B4C4E]">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#C30B12]" />
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#F7941D]" />
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#FAC50F]" />
+              <span>Chai &bull; Chaats &bull; Counter POS</span>
             </div>
           </div>
         </Link>
 
-        <nav className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#EFE6DA] p-1">
+        <nav className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3]">
           {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href;
             return (
@@ -40,11 +45,11 @@ export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
                 href={href}
                 className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
                   active
-                    ? 'bg-[#2A1B12] text-amber-200 shadow-sm'
-                    : 'text-[#5C4B3F] hover:bg-white/70 hover:text-[#1C1613]'
+                    ? 'bg-[#C30B12] text-white shadow-sm'
+                    : 'text-[#5C3A3D] hover:bg-white hover:text-[#C30B12]'
                 }`}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className={`h-4 w-4 ${active ? 'text-[#FAC50F]' : ''}`} />
                 <span>{label}</span>
               </Link>
             );

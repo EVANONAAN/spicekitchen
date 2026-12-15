@@ -30,7 +30,7 @@ export default function HomePage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#FAF6F0] text-sm font-semibold text-[#6E5C4E]">
+        <div className="flex min-h-screen items-center justify-center bg-[#FFF8F6] text-sm font-semibold text-[#C30B12]">
           Loading SPICE KITCHEN menu...
         </div>
       }
