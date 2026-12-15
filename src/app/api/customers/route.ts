@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
-import { isStaffAuthorized } from '@/lib/auth';
+import { requireRoleResponse } from '@/lib/auth';
 import { getSettings, listCustomers } from '@/lib/db';
 
 export async function GET(req: Request) {
   try {
     const settings = await getSettings();
-    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
-      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
-    }
+    const denied = requireRoleResponse(req, settings, 'owner');
+    if (denied) return denied;
+
     const customers = await listCustomers();
     return NextResponse.json(
       { customers },

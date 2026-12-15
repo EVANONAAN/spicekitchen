@@ -1,13 +1,12 @@
 import { NextResponse } from 'next/server';
-import { isStaffAuthorized } from '@/lib/auth';
+import { requireRoleResponse } from '@/lib/auth';
 import { addExpense, deleteExpense, getSettings, listExpenses } from '@/lib/db';
 
 export async function GET(req: Request) {
   try {
     const settings = await getSettings();
-    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
-      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
-    }
+    const denied = requireRoleResponse(req, settings, 'owner');
+    if (denied) return denied;
     const expenses = await listExpenses();
     return NextResponse.json(
       { expenses },
@@ -22,9 +21,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const settings = await getSettings();
-    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
-      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
-    }
+    const denied = requireRoleResponse(req, settings, 'owner');
+    if (denied) return denied;
     const body = (await req.json()) as {
       category?: string;
       description?: string;
@@ -53,9 +51,8 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   try {
     const settings = await getSettings();
-    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
-      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
-    }
+    const denied = requireRoleResponse(req, settings, 'owner');
+    if (denied) return denied;
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
     if (!id) {

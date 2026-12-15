@@ -1,36 +1,67 @@
 import { NextResponse } from 'next/server';
 import {
-  createStaffSessionToken,
-  isStaffAuthorized,
+  createRoleSessionToken,
+  getAuthorizedRole,
   STAFF_COOKIE_NAME,
 } from '@/lib/auth';
 import { getSettings } from '@/lib/db';
+import type { StaffRole } from '@/lib/types';
 
 export async function GET(req: Request) {
   try {
     const settings = await getSettings();
-    const authenticated = isStaffAuthorized(req, settings.staffPin, settings.requirePin);
+    const role = getAuthorizedRole(
+      req,
+      settings.staffPin,
+      settings.ownerPin,
+      settings.requirePin
+    );
     return NextResponse.json(
-      { authenticated, requirePin: settings.requirePin },
+      {
+        authenticated: role !== null,
+        role,
+        requirePin: settings.requirePin,
+      },
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {
     console.error('GET /api/auth/pin error:', error);
-    return NextResponse.json({ authenticated: false }, { status: 500 });
+    return NextResponse.json({ authenticated: false, role: null }, { status: 500 });
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { pin?: string };
+    const body = (await req.json()) as { pin?: string; requiredRole?: StaffRole };
     const settings = await getSettings();
+    const enteredPin = (body.pin ?? '').trim();
+    const requiredRole: StaffRole = body.requiredRole === 'owner' ? 'owner' : 'staff';
 
-    if (settings.requirePin && (body.pin ?? '').trim() !== settings.staffPin) {
+    let matchedRole: StaffRole | null = null;
+    if (!settings.requirePin) {
+      matchedRole = 'owner';
+    } else if (enteredPin === settings.ownerPin) {
+      matchedRole = 'owner';
+    } else if (enteredPin === settings.staffPin) {
+      if (requiredRole === 'owner' && settings.ownerPin !== settings.staffPin) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'Owner Admin PIN required for Admin Panel access.',
+          },
+          { status: 403 }
+        );
+      }
+      matchedRole = 'staff';
+    }
+
+    if (!matchedRole) {
       return NextResponse.json({ ok: false, error: 'Incorrect PIN' }, { status: 401 });
     }
 
-    const token = createStaffSessionToken(settings.staffPin);
-    const res = NextResponse.json({ ok: true });
+    const pinUsed = matchedRole === 'owner' ? settings.ownerPin : settings.staffPin;
+    const token = createRoleSessionToken(pinUsed, matchedRole);
+    const res = NextResponse.json({ ok: true, role: matchedRole });
     res.cookies.set(STAFF_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',

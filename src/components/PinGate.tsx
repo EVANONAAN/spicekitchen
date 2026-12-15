@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import type { StaffRole } from '@/lib/types';
 
 export async function logoutStaffSession(): Promise<void> {
   await fetch('/api/auth/pin', { method: 'DELETE' });
@@ -10,13 +11,15 @@ export async function logoutStaffSession(): Promise<void> {
 export function PinGate({
   title,
   requirePin,
+  requiredRole = 'staff',
   children,
 }: {
   title: string;
   requirePin: boolean;
+  requiredRole?: StaffRole;
   children: React.ReactNode;
 }) {
-  const [serverAuthed, setServerAuthed] = useState<boolean | null>(null);
+  const [serverRole, setServerRole] = useState<StaffRole | null | undefined>(undefined);
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
@@ -25,18 +28,24 @@ export function PinGate({
     let cancelled = false;
     fetch(`/api/auth/pin?_t=${Date.now()}`, { cache: 'no-store' })
       .then((r) => r.json())
-      .then((data: { authenticated?: boolean }) => {
-        if (!cancelled) setServerAuthed(Boolean(data.authenticated));
+      .then((data: { authenticated?: boolean; role?: StaffRole | null }) => {
+        if (!cancelled) {
+          setServerRole(data.authenticated ? (data.role ?? 'staff') : null);
+        }
       })
       .catch(() => {
-        if (!cancelled) setServerAuthed(false);
+        if (!cancelled) setServerRole(null);
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const unlocked = !requirePin || serverAuthed === true;
+  const hasAccess =
+    !requirePin ||
+    (requiredRole === 'owner'
+      ? serverRole === 'owner'
+      : serverRole === 'staff' || serverRole === 'owner');
 
   async function verifyPin(candidate: string) {
     setChecking(true);
@@ -45,12 +54,18 @@ export function PinGate({
       const res = await fetch('/api/auth/pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: candidate }),
+        body: JSON.stringify({ pin: candidate, requiredRole }),
       });
-      if (res.ok) {
-        setServerAuthed(true);
+      const data = (await res.json()) as { ok?: boolean; role?: StaffRole; error?: string };
+      if (res.ok && data.ok) {
+        setServerRole(data.role ?? requiredRole);
       } else {
-        setError('Incorrect staff PIN. Try 1234 if using default setup.');
+        setError(
+          data.error ||
+            (requiredRole === 'owner'
+              ? 'Incorrect Owner PIN. Default Owner PIN is 4321.'
+              : 'Incorrect Staff PIN. Default Staff PIN is 1234.')
+        );
       }
     } catch {
       setError('Could not verify PIN right now.');
@@ -59,17 +74,19 @@ export function PinGate({
     }
   }
 
-  if (requirePin && serverAuthed === null) {
+  if (requirePin && serverRole === undefined) {
     return (
       <div className="mx-auto flex min-h-[60vh] max-w-md items-center justify-center px-4 text-sm font-semibold text-[#6B4C4E]">
-        Checking staff session...
+        Checking session...
       </div>
     );
   }
 
-  if (unlocked) {
+  if (hasAccess) {
     return <>{children}</>;
   }
+
+  const defaultPinHint = requiredRole === 'owner' ? '4321' : '1234';
 
   return (
     <div className="mx-auto flex min-h-[75vh] max-w-md items-center justify-center px-4">
@@ -81,8 +98,16 @@ export function PinGate({
           {title}
         </h1>
         <p className="mt-1 text-center text-sm text-[#6B4C4E]">
-          Enter your staff PIN to access SPICE KITCHEN operations.
+          {requiredRole === 'owner'
+            ? 'Enter the Owner PIN to manage reports, suppliers, prices & shop settings.'
+            : 'Enter Staff or Owner PIN to access SPICE KITCHEN billing & kitchen queue.'}
         </p>
+
+        {serverRole === 'staff' && requiredRole === 'owner' ? (
+          <div className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-800">
+            Currently signed in with Cashier Staff PIN. Owner PIN required for Admin Panel.
+          </div>
+        ) : null}
 
         <form
           onSubmit={(e) => {
@@ -93,7 +118,7 @@ export function PinGate({
         >
           <div>
             <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[#6B4C4E]">
-              Staff PIN
+              {requiredRole === 'owner' ? 'Owner Admin PIN' : 'Staff PIN'}
             </label>
             <div className="relative">
               <KeyRound className="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#C30B12]" />
@@ -127,11 +152,12 @@ export function PinGate({
         <div className="mt-5 flex items-center justify-between rounded-2xl border border-[#F7941D]/40 bg-[#FFF7E6] px-3.5 py-2.5 text-xs text-[#7A3E00]">
           <span className="flex items-center gap-1.5 font-medium">
             <ShieldCheck className="h-4 w-4 text-[#F7941D]" />
-            Default PIN: <code className="font-mono font-bold">1234</code>
+            Default {requiredRole === 'owner' ? 'Owner' : 'Staff'} PIN:{' '}
+            <code className="font-mono font-bold">{defaultPinHint}</code>
           </span>
           <button
             type="button"
-            onClick={() => void verifyPin('1234')}
+            onClick={() => void verifyPin(defaultPinHint)}
             className="font-bold text-[#C30B12] underline hover:text-[#9B080E]"
           >
             Quick Unlock

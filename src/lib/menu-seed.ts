@@ -1,11 +1,18 @@
+import { MENU_NAME_TA, SECTION_NAME_TA } from './translations';
 import type { DietaryType, MenuItem, ShopSettings } from './types';
 
 export const DEFAULT_SETTINGS: ShopSettings = {
   shopName: 'SPICE KITCHEN',
   tagline: 'Fresh Chai, Filter Coffee, Mumbai Chaats & Hot Counter Bites',
-  address: 'Main Market Counter, Near Bus Stand',
-  phone: '+91 98765 43210',
-  openHours: '7:00 AM – 10:30 PM Daily',
+  address:
+    'No.36, Dr Ambedkar Salai Pozhichalur, First Main Rd, near VIJAYAKUMAR GAS AGENCY, Pammal, Tambaram, Tamil Nadu 600075',
+  landmark: 'Near Vijayakumar Gas Agency, Pozhichalur Main Rd, Pammal',
+  phone: '+91 99588 24308',
+  whatsappNumber: '+91 99588 24308',
+  googleMapsUrl:
+    'https://maps.google.com/?q=No.36+Dr+Ambedkar+Salai+Pozhichalur+First+Main+Rd+Pammal+Chennai+600075',
+  fssaiNumber: '',
+  openHours: '6:30 AM – 10:30 PM Daily',
   gstRate: 0,
   gstin: '',
   upiId: 'spicekitchen@upi',
@@ -16,7 +23,16 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   voiceTemplate:
     'Attention please! Token {token} for {customerName} is ready at the counter. Thank you!',
   voiceRate: 0.95,
+  tamilReceipts: true,
+  parcelChargeEnabled: false,
+  parcelChargePerOrder: 10,
+  sectionSchedules: {},
+  aggregatorCommissionPct: 24,
+  paperWidth: '58mm',
+  receiptCopies: 1,
+  autoPrintKotOnKioskOrder: false,
   staffPin: '1234',
+  ownerPin: '4321',
   requirePin: true,
   posPresets: [
     {
@@ -242,8 +258,13 @@ export function createSeedMenu(): MenuItem[] {
     return {
       id: `item-${index + 1}-${slugify(row.name)}`,
       section: row.section,
+      sectionTa: SECTION_NAME_TA[row.section],
       name: row.name,
+      nameTa: MENU_NAME_TA[row.name],
       price: row.price,
+      costPrice: null,
+      dailyStock: null,
+      remainingStock: null,
       dietary: row.dietary ?? 'veg',
       isAddon: Boolean(row.isAddon),
       available: true,

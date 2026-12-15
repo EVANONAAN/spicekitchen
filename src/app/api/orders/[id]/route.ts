@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { metric } from '@vercel/functions';
-import { isStaffAuthorized } from '@/lib/auth';
+import { requireRoleResponse } from '@/lib/auth';
 import { getSettings, listMenuItems, updateOrder } from '@/lib/db';
 import type {
   OrderItem,
@@ -16,9 +16,8 @@ export async function PATCH(
 ) {
   try {
     const settings = await getSettings();
-    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
-      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
-    }
+    const denied = requireRoleResponse(req, settings, 'staff');
+    if (denied) return denied;
 
     const { id } = await context.params;
     const body = (await req.json()) as {

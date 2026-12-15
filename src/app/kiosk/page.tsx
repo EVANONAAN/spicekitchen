@@ -16,6 +16,7 @@ import {
   Coffee,
   Gift,
   Lock,
+  MessageCircle,
   Minus,
   Phone,
   Plus,
@@ -31,6 +32,7 @@ import {
 } from 'lucide-react';
 import { AppNav } from '@/components/AppNav';
 import { DietaryDot } from '@/components/DietaryDot';
+import { LanguageToggle } from '@/components/LanguageToggle';
 import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
 import {
   broadcastSync,
@@ -45,6 +47,14 @@ import {
   validatePromo,
   type PublicShopSettings,
 } from '@/lib/client-api';
+import {
+  getMenuName,
+  getNoteLabel,
+  getSectionName,
+  isSectionOpenNow,
+  normalizeWhatsappDigits,
+  useAppLanguage,
+} from '@/lib/i18n';
 import { DEFAULT_SETTINGS, getQuickNoteChips, SECTION_ORDER } from '@/lib/menu-seed';
 import type {
   CustomerLoyalty,
@@ -87,6 +97,7 @@ export default function KioskPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
+  const [lang] = useAppLanguage();
 
   const [kioskLocked, setKioskLocked] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
@@ -390,7 +401,12 @@ export default function KioskPage() {
       if (item.isAddon && activeSection === 'All' && !q) return true;
       if (activeSection !== 'All' && item.section !== activeSection) return false;
       if (dietaryFilter !== 'all' && item.dietary !== dietaryFilter) return false;
-      if (q && !item.name.toLowerCase().includes(q) && !item.section.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !item.name.toLowerCase().includes(q) &&
+        !(item.nameTa ?? '').toLowerCase().includes(q) &&
+        !item.section.toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -438,12 +454,24 @@ export default function KioskPage() {
 
   const promoDiscount = appliedPromo ? Math.min(cartSubtotal, appliedPromo.discount) : 0;
   const effectiveDiscount = Math.min(cartSubtotal, loyaltyDiscountEst + promoDiscount);
-  const taxableAmount = Math.max(0, cartSubtotal - effectiveDiscount);
-  const cartTax = Math.round(((taxableAmount * settings.gstRate) / 100) * 100) / 100;
-  const cartTotal = Math.round((taxableAmount + cartTax) * 100) / 100;
+  const parcelCharge =
+    settings.parcelChargeEnabled && orderType === 'takeaway'
+      ? Math.max(0, Number(settings.parcelChargePerOrder ?? 0))
+      : 0;
+  const cartTotal = Math.max(0, Math.round((cartSubtotal - effectiveDiscount + parcelCharge) * 100) / 100);
+
+  function isItemOrderable(item: MenuItem): boolean {
+    if (!item.available) return false;
+    if (!isSectionOpenNow(settings.sectionSchedules?.[item.section])) return false;
+    if (item.dailyStock && item.dailyStock > 0) {
+      const rem = item.remainingStock ?? item.dailyStock;
+      if (rem <= 0) return false;
+    }
+    return true;
+  }
 
   function openCustomizeModal(item: MenuItem) {
-    if (!item.available) return;
+    if (!isItemOrderable(item)) return;
     unlockAudio();
     setAudioUnlocked(true);
     setCustomizingItem(item);
@@ -520,7 +548,7 @@ export default function KioskPage() {
   }
 
   function quickAdd(item: MenuItem) {
-    if (!item.available) return;
+    if (!isItemOrderable(item)) return;
     unlockAudio();
     setAudioUnlocked(true);
     const lineKey = `${item.id}____`;
@@ -691,6 +719,7 @@ export default function KioskPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {kioskLocked ? <LanguageToggle dark /> : null}
             <button
               onClick={() => {
                 unlockAudio();
@@ -711,7 +740,15 @@ export default function KioskPage() {
               ) : (
                 <VolumeX className="h-4 w-4" />
               )}
-              <span>{audioUnlocked ? 'Voice Alerts Active (Test)' : 'Tap to Enable Voice Alerts'}</span>
+              <span>
+                {audioUnlocked
+                  ? lang === 'ta'
+                    ? 'குரல் அறிவிப்பு தயார் (சோதனை)'
+                    : 'Voice Alerts Active (Test)'
+                  : lang === 'ta'
+                  ? 'குரல் அறிவிப்பை இயக்க தட்டவும்'
+                  : 'Tap to Enable Voice Alerts'}
+              </span>
             </button>
 
             {kioskLocked ? (
@@ -775,10 +812,10 @@ export default function KioskPage() {
             <div className="mb-4 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3.5">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#8F2800]">
                 <Sparkles className="h-3.5 w-3.5 text-[#C30B12]" />
-                Quick Order (1-Tap Counter Favorites)
+                {lang === 'ta' ? 'விரைவு ஆர்டர் (1-தட்டு)' : 'Quick Order (1-Tap Counter Favorites)'}
               </div>
               <div className="flex flex-wrap gap-2">
-                {quickTopItems.map((item) => (
+                {quickTopItems.filter(isItemOrderable).map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -786,7 +823,7 @@ export default function KioskPage() {
                     className="flex items-center gap-2 rounded-xl border border-[#F7941D]/50 bg-white px-3 py-2 text-xs font-bold text-[#1B1112] shadow-2xs transition hover:border-[#C30B12] hover:bg-[#FFF1EE]"
                   >
                     <DietaryDot dietary={item.dietary} />
-                    <span>{item.name}</span>
+                    <span>{getMenuName(item, lang)}</span>
                     <span className="font-mono text-[#C30B12]">+{formatINR(item.price)}</span>
                   </button>
                 ))}
@@ -801,7 +838,11 @@ export default function KioskPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search Tea, Coffee, Chaat, Maggi, Juice..."
+                placeholder={
+                  lang === 'ta'
+                    ? 'டீ, காபி, சாட், மேகி, ஜூஸ் தேடுக...'
+                    : 'Search Tea, Coffee, Chaat, Maggi, Juice...'
+                }
                 className="w-full rounded-2xl border border-[#ECCACA] bg-white py-3.5 pr-4 pl-11 text-sm font-medium text-[#1B1112] shadow-xs outline-none focus:border-[#C30B12]"
               />
             </div>
@@ -831,21 +872,26 @@ export default function KioskPage() {
                   : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
               }`}
             >
-              All Menu
+              {lang === 'ta' ? 'அனைத்தும்' : 'All Menu'}
             </button>
-            {sections.map((sec) => (
-              <button
-                key={sec}
-                onClick={() => setActiveSection(sec)}
-                className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
-                  activeSection === sec
-                    ? 'bg-[#C30B12] text-white shadow-sm'
-                    : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
-                }`}
-              >
-                {sec}
-              </button>
-            ))}
+            {sections.map((sec) => {
+              const sched = settings.sectionSchedules?.[sec];
+              const open = isSectionOpenNow(sched);
+              return (
+                <button
+                  key={sec}
+                  onClick={() => setActiveSection(sec)}
+                  className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
+                    activeSection === sec
+                      ? 'bg-[#C30B12] text-white shadow-sm'
+                      : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
+                  }`}
+                >
+                  {getSectionName(sec, lang)}
+                  {!open && sched?.availableFrom ? ` (${sched.availableFrom})` : ''}
+                </button>
+              );
+            })}
           </div>
 
           {loading ? (
@@ -859,11 +905,19 @@ export default function KioskPage() {
             </div>
           ) : (
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {filteredMenu.map((item) => (
+              {filteredMenu.map((item) => {
+                const orderable = isItemOrderable(item);
+                const sectionClosed = !isSectionOpenNow(settings.sectionSchedules?.[item.section]);
+                const sched = settings.sectionSchedules?.[item.section];
+                const remStock =
+                  item.dailyStock && item.dailyStock > 0
+                    ? item.remainingStock ?? item.dailyStock
+                    : null;
+                return (
                 <div
                   key={item.id}
                   className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
-                    item.available
+                    orderable
                       ? 'border-[#F1D8D6] bg-white shadow-xs hover:border-[#F7941D]'
                       : 'border-stone-200 bg-stone-100/80 opacity-60'
                   }`}
@@ -873,40 +927,54 @@ export default function KioskPage() {
                       <div className="flex items-center gap-2">
                         <DietaryDot dietary={item.dietary} />
                         <span className="text-[11px] font-semibold text-[#916E71]">
-                          {item.section}
+                          {getSectionName(item.section, lang, item.sectionTa)}
                         </span>
                       </div>
                       <span className="font-mono text-base font-bold text-[#C30B12]">
                         {formatINR(item.price)}
                       </span>
                     </div>
-                    <h3 className="mt-2 text-base font-bold text-[#1B1112]">{item.name}</h3>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <h3 className="text-base font-bold text-[#1B1112]">
+                        {getMenuName(item, lang)}
+                      </h3>
+                      {remStock !== null && remStock > 0 && remStock <= 10 ? (
+                        <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          {lang === 'ta' ? `மீதம் ${remStock}` : `${remStock} left`}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
 
                   <div className="mt-4 flex items-center gap-2">
-                    {item.available ? (
+                    {orderable ? (
                       <>
                         <button
                           onClick={() => openCustomizeModal(item)}
                           className="flex-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2.5 text-xs font-bold text-[#C30B12] transition hover:border-[#C30B12] hover:bg-[#FFF1EE]"
                         >
-                          + Customize (Sugar/Ice/Note)
+                          {lang === 'ta' ? '+ விருப்பம் (சர்க்கரை/ஐஸ்)' : '+ Customize (Sugar/Ice/Note)'}
                         </button>
                         <button
                           onClick={() => quickAdd(item)}
                           className="rounded-xl bg-[#C30B12] px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-[#9B080E]"
                         >
-                          +1 Quick
+                          +1
                         </button>
                       </>
                     ) : (
                       <span className="w-full rounded-xl bg-rose-100 py-2 text-center text-xs font-bold text-rose-700">
-                        Currently Unavailable
+                        {sectionClosed && sched?.availableFrom
+                          ? `Available ${sched.availableFrom}–${sched.availableTo || 'Close'}`
+                          : lang === 'ta'
+                          ? 'விற்றுத் தீர்ந்தது'
+                          : 'Sold Out'}
                       </span>
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -917,10 +985,12 @@ export default function KioskPage() {
             <div className="flex items-center justify-between border-b border-[#FFF1EE] pb-3.5">
               <div className="flex items-center gap-2">
                 <ShoppingBag className="h-5 w-5 text-[#C30B12]" />
-                <h2 className="font-display text-xl font-bold text-[#1B1112]">Your Order</h2>
+                <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                  {lang === 'ta' ? 'உங்கள் ஆர்டர்' : 'Your Order'}
+                </h2>
               </div>
               <span className="rounded-full bg-[#FFEBD2] px-3 py-0.5 font-mono text-xs font-bold text-[#8F2800]">
-                {cart.reduce((s, c) => s + c.qty, 0)} items
+                {cart.reduce((s, c) => s + c.qty, 0)} {lang === 'ta' ? 'பொருட்கள்' : 'items'}
               </span>
             </div>
 
@@ -935,7 +1005,13 @@ export default function KioskPage() {
                       : 'text-[#6B4C4E] hover:text-[#1B1112]'
                   }`}
                 >
-                  {type === 'dine-in' ? 'Drink Here (Dine-In)' : 'Parcel (Takeaway)'}
+                  {type === 'dine-in'
+                    ? lang === 'ta'
+                      ? 'இங்கே சாப்பிட (Dine-In)'
+                      : 'Drink Here (Dine-In)'
+                    : lang === 'ta'
+                    ? 'பார்சல் (Takeaway)'
+                    : 'Parcel (Takeaway)'}
                 </button>
               ))}
             </div>
@@ -1122,23 +1198,23 @@ export default function KioskPage() {
 
             <div className="mt-4 space-y-1.5 border-t border-[#FFF1EE] pt-3 text-sm">
               <div className="flex justify-between text-[#6B4C4E]">
-                <span>Subtotal</span>
+                <span>{lang === 'ta' ? 'கூட்டுத்தொகை' : 'Subtotal'}</span>
                 <span className="font-mono font-semibold">{formatINR(cartSubtotal)}</span>
               </div>
+              {parcelCharge > 0 ? (
+                <div className="flex justify-between text-[#6B4C4E]">
+                  <span>{lang === 'ta' ? 'பார்சல் கட்டணம்' : 'Parcel Packing'}</span>
+                  <span className="font-mono font-semibold">{formatINR(parcelCharge)}</span>
+                </div>
+              ) : null}
               {effectiveDiscount > 0 ? (
                 <div className="flex justify-between text-emerald-700">
-                  <span>Savings (Promo / Loyalty)</span>
+                  <span>{lang === 'ta' ? 'தள்ளுபடி' : 'Savings (Promo / Loyalty)'}</span>
                   <span className="font-mono font-semibold">-{formatINR(effectiveDiscount)}</span>
                 </div>
               ) : null}
-              {settings.gstRate > 0 ? (
-                <div className="flex justify-between text-[#6B4C4E]">
-                  <span>GST ({settings.gstRate}%)</span>
-                  <span className="font-mono font-semibold">{formatINR(cartTax)}</span>
-                </div>
-              ) : null}
               <div className="flex justify-between text-base font-bold text-[#1B1112]">
-                <span>Total Payable</span>
+                <span>{lang === 'ta' ? 'மொத்தத் தொகை' : 'Total Payable'}</span>
                 <span className="font-mono text-lg text-[#C30B12]">{formatINR(cartTotal)}</span>
               </div>
             </div>
@@ -1170,11 +1246,11 @@ export default function KioskPage() {
                 <div className="flex items-center gap-2">
                   <DietaryDot dietary={customizingItem.dietary} />
                   <span className="text-xs font-bold uppercase tracking-wider text-[#C30B12]">
-                    {customizingItem.section}
+                    {getSectionName(customizingItem.section, lang, customizingItem.sectionTa)}
                   </span>
                 </div>
                 <h3 className="mt-1 font-display text-2xl font-bold text-[#1B1112]">
-                  {customizingItem.name}
+                  {getMenuName(customizingItem, lang)}
                 </h3>
                 <p className="font-mono text-sm font-bold text-[#C30B12]">
                   {formatINR(customizingItem.price)}
@@ -1226,7 +1302,7 @@ export default function KioskPage() {
                             : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:border-[#F7941D]'
                         }`}
                       >
-                        {chip}
+                        {getNoteLabel(chip, lang)}
                       </button>
                     );
                   })}
@@ -1379,7 +1455,9 @@ export default function KioskPage() {
 
             <div className="mt-3 flex items-center justify-between rounded-2xl bg-[#FFF7E8] px-3.5 py-2.5 text-left text-xs text-[#8F2800]">
               <div>
-                <div className="font-bold">Watch Live Status on Your Phone</div>
+                <div className="font-bold">
+                  {lang === 'ta' ? 'உங்கள் ஃபோனில் நேரடி நிலை பார்க்க' : 'Watch Live Status on Your Phone'}
+                </div>
                 <Link
                   href={`/track/${encodeURIComponent(placedOrder.id)}`}
                   target="_blank"
@@ -1391,9 +1469,23 @@ export default function KioskPage() {
               <Volume2 className="h-5 w-5 shrink-0 text-[#C30B12]" />
             </div>
 
+            <a
+              href={`https://wa.me/${normalizeWhatsappDigits(settings.whatsappNumber) || '919958824308'}?text=${encodeURIComponent(
+                `Hi ${settings.shopName}, my Token is #${placedOrder.tokenNumber} (Order ID: ${placedOrder.id}).`
+              )}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
+            >
+              <MessageCircle className="h-4 w-4" />
+              {lang === 'ta'
+                ? 'வாட்ஸ்அப்பில் கடைக்கு செய்தி அனுப்பவும்'
+                : 'Message Shop on WhatsApp'}
+            </a>
+
             <button
               onClick={resetForNextCustomer}
-              className="mt-4 w-full rounded-2xl bg-[#C30B12] py-3 text-sm font-bold text-white hover:bg-[#9B080E]"
+              className="mt-3 w-full rounded-2xl bg-[#C30B12] py-3 text-sm font-bold text-white hover:bg-[#9B080E]"
             >
               Done &bull; Next Order (Auto-closes in {confirmCountdown}s)
             </button>

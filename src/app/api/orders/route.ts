@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { isStaffAuthorized } from '@/lib/auth';
+import { isStaffAuthorized, requireRoleResponse } from '@/lib/auth';
 import { createOrder, getSettings, listMenuItems, listOrders } from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { isSectionOpenNow } from '@/lib/translations';
 import type {
   Order,
   OrderItem,
@@ -34,7 +35,12 @@ export async function GET(req: Request) {
       listOrders(limit, scope),
       getSettings(),
     ]);
-    const isStaff = isStaffAuthorized(req, settings.staffPin, settings.requirePin);
+    const isStaff = isStaffAuthorized(
+      req,
+      settings.staffPin,
+      settings.requirePin,
+      settings.ownerPin
+    );
     const safeOrders = isStaff ? orders : orders.map(redactOrderForPublic);
 
     return NextResponse.json(
@@ -77,21 +83,23 @@ export async function POST(req: Request) {
       paymentStatus?: PaymentStatus;
       paymentMethod?: PaymentMethod;
       paymentSplit?: PaymentSplit;
+      cashierName?: string;
       status?: OrderStatus;
     };
 
+    const settings = await getSettings();
     const source: OrderSource = body.source ?? 'kiosk';
     const staffPrivileged =
       source === 'pos' ||
+      source === 'swiggy' ||
+      source === 'zomato' ||
       body.paymentStatus === 'paid' ||
       Number(body.discount ?? 0) > 0 ||
       (body.status !== undefined && body.status !== 'pending');
 
     if (staffPrivileged) {
-      const settings = await getSettings();
-      if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
-        return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
-      }
+      const denied = requireRoleResponse(req, settings, 'staff');
+      if (denied) return denied;
     } else {
       const ip = getClientIp(req);
       const rl = checkRateLimit(`create-order:${ip}`, 25, 60_000);
@@ -121,11 +129,39 @@ export async function POST(req: Request) {
     const menuById = new Map(menuItems.map((m) => [m.id, m]));
 
     const normalizedItems: OrderItem[] = [];
+    const requestedTotals = new Map<string, number>();
     for (const raw of body.items) {
       const qty = Math.min(50, Math.max(1, Math.round(Number(raw.qty ?? 1))));
       const cleanCustomNote = raw.customNote?.trim().slice(0, 120) || undefined;
       const matched = raw.menuItemId ? menuById.get(raw.menuItemId) : undefined;
       if (matched) {
+        if (!staffPrivileged && !isSectionOpenNow(settings.sectionSchedules?.[matched.section])) {
+          return NextResponse.json(
+            { error: `${matched.section} is currently outside service hours` },
+            { status: 400 }
+          );
+        }
+        const totalForItem = (requestedTotals.get(matched.id) ?? 0) + qty;
+        requestedTotals.set(matched.id, totalForItem);
+        if (!matched.available) {
+          return NextResponse.json(
+            { error: `${matched.name} is currently Sold Out` },
+            { status: 400 }
+          );
+        }
+        if (
+          matched.dailyStock !== null &&
+          matched.dailyStock !== undefined &&
+          matched.dailyStock > 0
+        ) {
+          const rem = matched.remainingStock ?? matched.dailyStock;
+          if (totalForItem > rem) {
+            return NextResponse.json(
+              { error: `Only ${rem} left for ${matched.name} today` },
+              { status: 400 }
+            );
+          }
+        }
         normalizedItems.push({
           menuItemId: matched.id,
           name: matched.name,
@@ -169,6 +205,7 @@ export async function POST(req: Request) {
       paymentStatus: staffPrivileged ? body.paymentStatus : 'unpaid',
       paymentMethod: staffPrivileged ? body.paymentMethod : null,
       paymentSplit: staffPrivileged ? body.paymentSplit : undefined,
+      cashierName: staffPrivileged ? body.cashierName : undefined,
       status: staffPrivileged ? body.status : 'pending',
     });
 

@@ -3,8 +3,13 @@ export type DietaryType = 'veg' | 'non-veg' | 'egg';
 export interface MenuItem {
   id: string;
   section: string;
+  sectionTa?: string;
   name: string;
+  nameTa?: string;
   price: number;
+  costPrice?: number | null;
+  dailyStock?: number | null;
+  remainingStock?: number | null;
   dietary: DietaryType;
   isAddon: boolean;
   available: boolean;
@@ -35,9 +40,11 @@ export type OrderStatus =
 
 export type PaymentStatus = 'unpaid' | 'paid';
 export type PaymentMethod = 'cash' | 'upi' | 'card' | 'split' | null;
-export type OrderSource = 'kiosk' | 'pos' | 'website';
+export type OrderSource = 'kiosk' | 'pos' | 'website' | 'swiggy' | 'zomato';
 export type OrderType = 'dine-in' | 'takeaway';
 export type VoiceLocale = 'en-IN' | 'ta-IN' | 'hi-IN';
+export type StaffRole = 'staff' | 'owner';
+export type AppLang = 'en' | 'ta';
 
 export interface PaymentSplit {
   cash: number;
@@ -60,6 +67,7 @@ export interface Order {
   orderNote: string;
   cancelReason?: string;
   subtotal: number;
+  parcelCharge?: number;
   discount: number;
   promoCode?: string;
   promoDiscount?: number;
@@ -68,6 +76,8 @@ export interface Order {
   taxRate: number;
   taxAmount: number;
   total: number;
+  aggregatorFee?: number;
+  cashierName?: string;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod;
@@ -95,6 +105,17 @@ export interface PettyExpense {
   paidFromCash: boolean;
 }
 
+export interface SupplierEntry {
+  id: string;
+  createdAt: string;
+  vendorName: string;
+  category: string;
+  quantityDesc: string;
+  totalAmount: number;
+  paidAmount: number;
+  notes?: string;
+}
+
 export interface PromoCode {
   code: string;
   discountType: 'flat' | 'percent';
@@ -112,11 +133,20 @@ export interface PosPreset {
   items: Array<{ name: string; qty: number; notes: string[] }>;
 }
 
+export interface SectionWindow {
+  availableFrom?: string;
+  availableTo?: string;
+}
+
 export interface ShopSettings {
   shopName: string;
   tagline: string;
   address: string;
+  landmark: string;
   phone: string;
+  whatsappNumber: string;
+  googleMapsUrl: string;
+  fssaiNumber: string;
   openHours: string;
   gstRate: number;
   gstin: string;
@@ -127,7 +157,16 @@ export interface ShopSettings {
   voiceLocale: VoiceLocale;
   voiceTemplate: string;
   voiceRate: number;
+  tamilReceipts: boolean;
+  parcelChargeEnabled: boolean;
+  parcelChargePerOrder: number;
+  sectionSchedules: Record<string, SectionWindow>;
+  aggregatorCommissionPct: number;
+  paperWidth: '58mm' | '80mm';
+  receiptCopies: 1 | 2;
+  autoPrintKotOnKioskOrder: boolean;
   staffPin: string;
+  ownerPin: string;
   requirePin: boolean;
   posPresets: PosPreset[];
 }

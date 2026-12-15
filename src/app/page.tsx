@@ -6,24 +6,12 @@ import { WebsiteView } from '@/components/WebsiteView';
 async function LiveWebsiteContent() {
   await connection();
   const [menu, settings] = await Promise.all([listMenuItems(), getSettings()]);
+  const { staffPin, ownerPin, ...safeRest } = settings;
   const publicSettings = {
-    shopName: settings.shopName,
-    tagline: settings.tagline,
-    address: settings.address,
-    phone: settings.phone,
-    openHours: settings.openHours,
-    gstRate: settings.gstRate,
-    gstin: settings.gstin,
-    upiId: settings.upiId,
-    googleReviewUrl: settings.googleReviewUrl,
-    heroBanner: settings.heroBanner,
-    voiceEnabled: settings.voiceEnabled,
-    voiceLocale: settings.voiceLocale,
-    voiceTemplate: settings.voiceTemplate,
-    voiceRate: settings.voiceRate,
-    requirePin: settings.requirePin,
-    posPresets: settings.posPresets,
-    hasStaffPin: Boolean(settings.staffPin),
+    ...safeRest,
+    gstRate: 0,
+    hasStaffPin: Boolean(staffPin),
+    hasOwnerPin: Boolean(ownerPin),
   };
 
   return <WebsiteView initialMenu={menu} settings={publicSettings} />;

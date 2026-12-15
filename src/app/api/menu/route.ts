@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { isStaffAuthorized } from '@/lib/auth';
+import { requireRoleResponse } from '@/lib/auth';
 import {
   bulkAdjustSectionPrices,
   getSettings,
   listMenuItems,
+  resetDailyBatchStock,
   resetDemoMenu,
   setSectionAvailability,
   upsertMenuItem,
@@ -33,16 +34,20 @@ export async function POST(req: Request) {
   const startedAt = performance.now();
   try {
     const settings = await getSettings();
-    if (!isStaffAuthorized(req, settings.staffPin, settings.requirePin)) {
-      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
-    }
+    const denied = requireRoleResponse(req, settings, 'owner');
+    if (denied) return denied;
 
     const body = (await req.json()) as {
       action?: string;
       id?: string;
       section?: string;
+      sectionTa?: string;
       name?: string;
+      nameTa?: string;
       price?: number;
+      costPrice?: number | null;
+      dailyStock?: number | null;
+      remainingStock?: number | null;
       dietary?: DietaryType;
       isAddon?: boolean;
       available?: boolean;
@@ -59,6 +64,12 @@ export async function POST(req: Request) {
     if (body.action === 'restore_seed') {
       const items = await resetDemoMenu();
       metric('menu.updated', 1, { outcome: 'success', action: 'restore_seed' });
+      return NextResponse.json({ items });
+    }
+
+    if (body.action === 'reset_daily_stock') {
+      const items = await resetDailyBatchStock();
+      metric('menu.updated', 1, { outcome: 'success', action: 'reset_daily_stock' });
       return NextResponse.json({ items });
     }
 
@@ -91,8 +102,13 @@ export async function POST(req: Request) {
     const item = await upsertMenuItem({
       id: body.id,
       name: body.name,
+      nameTa: body.nameTa,
       section: body.section,
+      sectionTa: body.sectionTa,
       price: Number(body.price),
+      costPrice: body.costPrice,
+      dailyStock: body.dailyStock,
+      remainingStock: body.remainingStock,
       dietary: body.dietary,
       isAddon: body.isAddon,
       available: body.available,

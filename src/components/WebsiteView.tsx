@@ -7,6 +7,7 @@ import {
   Coffee,
   Flame,
   MapPin,
+  MessageCircle,
   Phone,
   Search,
   Sparkles,
@@ -17,6 +18,13 @@ import { AppNav } from './AppNav';
 import { CafeBackground } from './CafeBackground';
 import { DietaryDot } from './DietaryDot';
 import { formatINR, type PublicShopSettings } from '@/lib/client-api';
+import {
+  getMenuName,
+  getNoteLabel,
+  getSectionName,
+  normalizeWhatsappDigits,
+  useAppLanguage,
+} from '@/lib/i18n';
 import { SECTION_ORDER } from '@/lib/menu-seed';
 import type { DietaryType, MenuItem } from '@/lib/types';
 
@@ -114,10 +122,34 @@ export function WebsiteView({
   initialMenu: MenuItem[];
   settings: PublicShopSettings;
 }) {
+  const [lang] = useAppLanguage();
   const [search, setSearch] = useState('');
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryType>('all');
   const [activeSection, setActiveSection] = useState<string>('All');
   const [heroNotePreview, setHeroNotePreview] = useState<string>('Low Sugar');
+  const shopWaDigits = normalizeWhatsappDigits(settings.whatsappNumber) || '919958824308';
+  const jsonLd = useMemo(
+    () => ({
+      '@context': 'https://schema.org',
+      '@type': 'CafeOrCoffeeShop',
+      name: settings.shopName,
+      description: settings.tagline,
+      telephone: settings.whatsappNumber || settings.phone,
+      openingHours: settings.openHours,
+      servesCuisine: ['Tea', 'Coffee', 'Chaat', 'Snacks'],
+      priceRange: '₹',
+      address: {
+        '@type': 'PostalAddress',
+        streetAddress: settings.address,
+        addressLocality: 'Pammal, Tambaram, Chennai',
+        addressRegion: 'Tamil Nadu',
+        postalCode: '600075',
+        addressCountry: 'IN',
+      },
+      hasMap: settings.googleMapsUrl || undefined,
+    }),
+    [settings]
+  );
 
   const sections = useMemo(() => {
     const present = new Set(initialMenu.map((m) => m.section));
@@ -138,7 +170,12 @@ export function WebsiteView({
     return initialMenu.filter((item) => {
       if (activeSection !== 'All' && item.section !== activeSection) return false;
       if (dietaryFilter !== 'all' && item.dietary !== dietaryFilter) return false;
-      if (q && !item.name.toLowerCase().includes(q) && !item.section.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !item.name.toLowerCase().includes(q) &&
+        !(item.nameTa ?? '').toLowerCase().includes(q) &&
+        !item.section.toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -165,6 +202,10 @@ export function WebsiteView({
 
   return (
     <div className="relative min-h-screen bg-transparent">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <CafeBackground />
       <div className="relative z-10">
       {/* Announcement Ribbon */}
@@ -185,24 +226,26 @@ export function WebsiteView({
           <div className="lg:col-span-7">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#FAC50F]/50 bg-[#C30B12]/85 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#FAC50F] shadow-sm">
               <Coffee className="h-3.5 w-3.5 text-[#FAC50F]" />
-              Freshly Brewed &amp; Made to Order
+              {lang === 'ta'
+                ? 'புதிய டீ & மும்பை சாட் — பம்மல், சென்னை'
+                : 'Freshly Brewed & Made to Order • Pammal, Chennai'}
             </div>
             <h1 className="mt-5 font-display text-4xl font-bold tracking-tight text-white drop-shadow-sm sm:text-5xl lg:text-6xl">
               {settings.shopName}
             </h1>
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-white/90 sm:text-lg">
-              {settings.tagline}. Customize every cup—low sugar, no sugar, ginger punch, or extra
-              ice—straight on our counter tablet and hear your token called live when it&apos;s
-              piping hot.
+              {lang === 'ta'
+                ? 'சர்க்கரை குறைவு, இஞ்சி டீ, ஃபில்டர் காபி மற்றும் சூடான ஸ்நாக்ஸ் — கவுண்டர் டேப்லெட்டில் ஆர்டர் செய்து உடனே குரல் அறிவிப்பு மூலம் பெற்றுக்கொள்ளுங்கள்.'
+                : `${settings.tagline}. Customize every cup—low sugar, no sugar, ginger punch, or extra ice—straight on our counter tablet and hear your token called live when it's piping hot.`}
             </p>
 
             {/* Quick Interactive Chai Mood Preview */}
             <div className="mt-6 rounded-2xl border border-white/20 bg-black/35 p-3.5 shadow-sm backdrop-blur-md sm:inline-flex sm:items-center sm:gap-3">
               <span className="text-xs font-bold uppercase tracking-wider text-[#FAC50F]">
-                Your Chai Style:
+                {lang === 'ta' ? 'உங்கள் விருப்பம்:' : 'Your Chai Style:'}
               </span>
               <div className="mt-2 flex flex-wrap gap-1.5 sm:mt-0">
-                {['No Sugar', 'Low Sugar', 'Extra Ginger', 'Low Ice', 'Strong'].map((mood) => (
+                {['No Sugar', 'Low Sugar', 'Ginger Extra', 'Low Ice', 'Strong'].map((mood) => (
                   <button
                     key={mood}
                     type="button"
@@ -213,7 +256,7 @@ export function WebsiteView({
                         : 'bg-white/15 text-white/90 hover:bg-white/25'
                     }`}
                   >
-                    {mood}
+                    {getNoteLabel(mood, lang)}
                   </button>
                 ))}
               </div>
@@ -225,18 +268,31 @@ export function WebsiteView({
                 className="inline-flex items-center gap-2 rounded-2xl bg-[#C30B12] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-black/25 ring-1 ring-[#FAC50F]/40 transition hover:bg-[#9B080E]"
               >
                 <Flame className="h-4 w-4 text-[#FAC50F]" />
-                Explore Live Menu ({initialMenu.length} Items)
+                {lang === 'ta'
+                  ? `மெனு பார்க்க (${initialMenu.length} வகைகள்)`
+                  : `Explore Live Menu (${initialMenu.length} Items)`}
               </a>
               <Link
                 href="/kiosk"
                 className="inline-flex items-center gap-2 rounded-2xl border border-white/30 bg-white/95 px-6 py-3.5 text-sm font-bold text-[#1B1112] shadow-lg transition hover:bg-[#FAC50F]"
               >
                 <Tablet className="h-4 w-4 text-[#C30B12]" />
-                Order Now ({heroNotePreview})
+                {lang === 'ta'
+                  ? `இப்போது ஆர்டர் செய்க (${getNoteLabel(heroNotePreview, lang)})`
+                  : `Order Now (${heroNotePreview})`}
               </Link>
+              <a
+                href={`https://wa.me/${shopWaDigits}?text=${encodeURIComponent(`Hi ${settings.shopName}, I would like to place/check an order.`)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-emerald-700"
+              >
+                <MessageCircle className="h-4 w-4" />
+                {lang === 'ta' ? 'வாட்ஸ்அப் ஆர்டர்' : 'WhatsApp Shop'}
+              </a>
             </div>
 
-            <div className="mt-7 flex flex-wrap gap-6 text-xs font-medium text-white/85 sm:text-sm">
+            <div className="mt-7 flex flex-wrap gap-5 text-xs font-medium text-white/85 sm:text-sm">
               <span className="flex items-center gap-1.5">
                 <Clock className="h-4 w-4 text-[#FAC50F]" />
                 {settings.openHours}
@@ -244,10 +300,20 @@ export function WebsiteView({
               <span className="flex items-center gap-1.5">
                 <MapPin className="h-4 w-4 text-[#FAC50F]" />
                 {settings.address}
+                {settings.googleMapsUrl ? (
+                  <a
+                    href={settings.googleMapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-1 font-bold text-[#FAC50F] underline"
+                  >
+                    {lang === 'ta' ? 'வழி பார்க்க' : 'Directions'}
+                  </a>
+                ) : null}
               </span>
               <span className="flex items-center gap-1.5">
                 <Phone className="h-4 w-4 text-[#FAC50F]" />
-                {settings.phone}
+                {settings.whatsappNumber || settings.phone}
               </span>
             </div>
           </div>
@@ -273,8 +339,12 @@ export function WebsiteView({
                     <div className="flex items-center gap-2.5">
                       <DietaryDot dietary={item.dietary} />
                       <div>
-                        <div className="text-sm font-semibold text-[#1B1112]">{item.name}</div>
-                        <div className="text-xs text-[#916E71]">{item.section}</div>
+                        <div className="text-sm font-semibold text-[#1B1112]">
+                          {getMenuName(item, lang)}
+                        </div>
+                        <div className="text-xs text-[#916E71]">
+                          {getSectionName(item.section, lang, item.sectionTa)}
+                        </div>
                       </div>
                     </div>
                     <div className="font-mono text-sm font-bold text-[#C30B12]">
@@ -345,11 +415,13 @@ export function WebsiteView({
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="rounded-full bg-[#FFF8F6] px-2.5 py-0.5 text-[11px] font-semibold text-[#7D5B5E]">
-                    {item.section}
+                    {getSectionName(item.section, lang, item.sectionTa)}
                   </span>
                   <DietaryDot dietary={item.dietary} />
                 </div>
-                <h3 className="mt-3 text-base font-bold text-[#1B1112]">{item.name}</h3>
+                <h3 className="mt-3 text-base font-bold text-[#1B1112]">
+                  {getMenuName(item, lang)}
+                </h3>
               </div>
               <div className="mt-4 flex items-center justify-between border-t border-[#F9E4E2] pt-3">
                 <span className="font-mono text-base font-bold text-[#C30B12]">
@@ -359,7 +431,7 @@ export function WebsiteView({
                   href="/kiosk"
                   className="rounded-xl bg-[#FFEBD2] px-3 py-1.5 text-xs font-bold text-[#5C1A00] transition hover:bg-[#FCD800]"
                 >
-                  Order at Counter
+                  {lang === 'ta' ? 'ஆர்டர் செய்க' : 'Order at Counter'}
                 </Link>
               </div>
             </div>
@@ -420,7 +492,9 @@ export function WebsiteView({
                   : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
               }`}
             >
-              All Sections ({initialMenu.length})
+              {lang === 'ta'
+                ? `அனைத்தும் (${initialMenu.length})`
+                : `All Sections (${initialMenu.length})`}
             </button>
             {sections.map((sec) => (
               <button
@@ -432,7 +506,7 @@ export function WebsiteView({
                     : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
                 }`}
               >
-                {sec}
+                {getSectionName(sec, lang)}
               </button>
             ))}
           </div>
@@ -448,9 +522,11 @@ export function WebsiteView({
               {groupedMenu.map(([section, items]) => (
                 <div key={section}>
                   <div className="mb-4 flex items-center justify-between border-b border-[#F1D8D6] pb-2">
-                    <h3 className="font-display text-2xl font-bold text-[#1B1112]">{section}</h3>
+                    <h3 className="font-display text-2xl font-bold text-[#1B1112]">
+                      {getSectionName(section, lang)}
+                    </h3>
                     <span className="text-xs font-semibold text-[#916E71]">
-                      {items.length} items
+                      {items.length} {lang === 'ta' ? 'வகைகள்' : 'items'}
                     </span>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -467,7 +543,7 @@ export function WebsiteView({
                           <div className="flex items-center gap-2">
                             <DietaryDot dietary={item.dietary} />
                             <span className="truncate text-sm font-bold text-[#1B1112]">
-                              {item.name}
+                              {getMenuName(item, lang)}
                             </span>
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -478,7 +554,7 @@ export function WebsiteView({
                             ) : null}
                             {!item.available ? (
                               <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
-                                Sold Out
+                                {lang === 'ta' ? 'விற்றுத் தீர்ந்தது' : 'Sold Out'}
                               </span>
                             ) : null}
                           </div>
@@ -501,9 +577,13 @@ export function WebsiteView({
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-6 px-4 sm:flex-row sm:items-center sm:px-6">
           <div>
             <div className="font-display text-2xl font-bold text-white">{settings.shopName}</div>
-            <p className="mt-1 text-xs text-white/80">
-              {settings.address} &bull; {settings.openHours} &bull; {settings.phone}
+            <p className="mt-1 text-xs text-white/85">
+              {settings.address} &bull; {settings.openHours} &bull; WhatsApp:{' '}
+              {settings.whatsappNumber || settings.phone}
             </p>
+            {settings.fssaiNumber ? (
+              <p className="mt-1 text-[11px] text-white/75">FSSAI Lic: {settings.fssaiNumber}</p>
+            ) : null}
           </div>
           <div className="flex flex-wrap gap-3 text-xs font-semibold">
             <Link href="/kiosk" className="rounded-xl bg-white/10 px-3.5 py-2 hover:bg-white/20">

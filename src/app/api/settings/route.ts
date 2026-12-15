@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
-  createStaffSessionToken,
-  isStaffAuthorized,
+  createRoleSessionToken,
+  requireRoleResponse,
   STAFF_COOKIE_NAME,
 } from '@/lib/auth';
 import { getSettings, updateSettings } from '@/lib/db';
@@ -12,9 +12,13 @@ function sanitizePublicSettings(settings: ShopSettings) {
     shopName: settings.shopName,
     tagline: settings.tagline,
     address: settings.address,
+    landmark: settings.landmark,
     phone: settings.phone,
+    whatsappNumber: settings.whatsappNumber,
+    googleMapsUrl: settings.googleMapsUrl,
+    fssaiNumber: settings.fssaiNumber,
     openHours: settings.openHours,
-    gstRate: settings.gstRate,
+    gstRate: 0,
     gstin: settings.gstin,
     upiId: settings.upiId,
     googleReviewUrl: settings.googleReviewUrl,
@@ -23,9 +27,18 @@ function sanitizePublicSettings(settings: ShopSettings) {
     voiceLocale: settings.voiceLocale,
     voiceTemplate: settings.voiceTemplate,
     voiceRate: settings.voiceRate,
+    tamilReceipts: settings.tamilReceipts,
+    parcelChargeEnabled: settings.parcelChargeEnabled,
+    parcelChargePerOrder: settings.parcelChargePerOrder,
+    sectionSchedules: settings.sectionSchedules,
+    aggregatorCommissionPct: settings.aggregatorCommissionPct,
+    paperWidth: settings.paperWidth,
+    receiptCopies: settings.receiptCopies,
+    autoPrintKotOnKioskOrder: settings.autoPrintKotOnKioskOrder,
     requirePin: settings.requirePin,
     posPresets: settings.posPresets,
     hasStaffPin: Boolean(settings.staffPin),
+    hasOwnerPin: Boolean(settings.ownerPin),
   };
 }
 
@@ -50,16 +63,15 @@ export async function GET() {
 export async function PATCH(req: Request) {
   try {
     const current = await getSettings();
-    if (!isStaffAuthorized(req, current.staffPin, current.requirePin)) {
-      return NextResponse.json({ error: 'Staff authentication required' }, { status: 401 });
-    }
+    const denied = requireRoleResponse(req, current, 'owner');
+    if (denied) return denied;
 
     const patch = (await req.json()) as Partial<ShopSettings>;
     const updated = await updateSettings(patch);
     const res = NextResponse.json({ settings: sanitizePublicSettings(updated) });
 
-    if (patch.staffPin && patch.staffPin !== current.staffPin) {
-      const token = createStaffSessionToken(updated.staffPin);
+    if (patch.ownerPin && patch.ownerPin !== current.ownerPin) {
+      const token = createRoleSessionToken(updated.ownerPin, 'owner');
       res.cookies.set(STAFF_COOKIE_NAME, token, {
         httpOnly: true,
         sameSite: 'lax',

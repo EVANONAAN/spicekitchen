@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { NextResponse } from 'next/server';
+import type { StaffRole } from './types';
 
 export const STAFF_COOKIE_NAME = 'sk_staff_session';
 
@@ -23,10 +25,10 @@ function signPayload(payloadB64: string): string {
     .digest('base64url');
 }
 
-export function createStaffSessionToken(staffPin: string): string {
+export function createRoleSessionToken(pin: string, role: StaffRole): string {
   const payload = {
-    role: 'staff',
-    pv: pinDigest(staffPin),
+    role,
+    pv: pinDigest(pin),
     exp: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 days
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -34,16 +36,24 @@ export function createStaffSessionToken(staffPin: string): string {
   return `${payloadB64}.${sig}`;
 }
 
-export function verifyStaffSessionToken(token: string | undefined, staffPin: string): boolean {
-  if (!token || !token.includes('.')) return false;
+export function createStaffSessionToken(staffPin: string): string {
+  return createRoleSessionToken(staffPin, 'staff');
+}
+
+export function verifyRoleSessionToken(
+  token: string | undefined,
+  staffPin: string,
+  ownerPin: string
+): StaffRole | null {
+  if (!token || !token.includes('.')) return null;
   const [payloadB64, sig] = token.split('.');
-  if (!payloadB64 || !sig) return false;
+  if (!payloadB64 || !sig) return null;
 
   const expectedSig = signPayload(payloadB64);
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
-    return false;
+    return null;
   }
 
   try {
@@ -52,13 +62,25 @@ export function verifyStaffSessionToken(token: string | undefined, staffPin: str
       pv?: string;
       exp?: number;
     };
-    if (parsed.role !== 'staff') return false;
-    if (!parsed.exp || parsed.exp < Date.now()) return false;
-    if (parsed.pv !== pinDigest(staffPin)) return false;
-    return true;
+    if (!parsed.exp || parsed.exp < Date.now()) return null;
+    if (parsed.role === 'owner' && parsed.pv === pinDigest(ownerPin)) {
+      return 'owner';
+    }
+    if (parsed.role === 'staff' && parsed.pv === pinDigest(staffPin)) {
+      return 'staff';
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function verifyStaffSessionToken(
+  token: string | undefined,
+  staffPin: string,
+  ownerPin = staffPin
+): boolean {
+  return verifyRoleSessionToken(token, staffPin, ownerPin) !== null;
 }
 
 export function parseCookie(cookieHeader: string | null, name: string): string | undefined {
@@ -75,15 +97,65 @@ export function parseCookie(cookieHeader: string | null, name: string): string |
   return undefined;
 }
 
+export function getAuthorizedRole(
+  req: Request,
+  staffPin: string,
+  ownerPin: string,
+  requirePin: boolean
+): StaffRole | null {
+  if (!requirePin) return 'owner';
+  const token = parseCookie(req.headers.get('cookie'), STAFF_COOKIE_NAME);
+  const roleFromCookie = verifyRoleSessionToken(token, staffPin, ownerPin);
+  if (roleFromCookie) return roleFromCookie;
+
+  const headerPin = req.headers.get('x-staff-pin')?.trim();
+  if (headerPin) {
+    if (headerPin === ownerPin) return 'owner';
+    if (headerPin === staffPin) return 'staff';
+  }
+  return null;
+}
+
 export function isStaffAuthorized(
   req: Request,
   staffPin: string,
+  requirePin: boolean,
+  ownerPin = staffPin
+): boolean {
+  return getAuthorizedRole(req, staffPin, ownerPin, requirePin) !== null;
+}
+
+export function isOwnerAuthorized(
+  req: Request,
+  staffPin: string,
+  ownerPin: string,
   requirePin: boolean
 ): boolean {
-  if (!requirePin) return true;
-  const token = parseCookie(req.headers.get('cookie'), STAFF_COOKIE_NAME);
-  if (verifyStaffSessionToken(token, staffPin)) return true;
-  const headerPin = req.headers.get('x-staff-pin')?.trim();
-  if (headerPin && headerPin === staffPin) return true;
-  return false;
+  return getAuthorizedRole(req, staffPin, ownerPin, requirePin) === 'owner';
+}
+
+export function requireRoleResponse(
+  req: Request,
+  settings: { staffPin: string; ownerPin: string; requirePin: boolean },
+  requiredRole: StaffRole
+): NextResponse | null {
+  const role = getAuthorizedRole(
+    req,
+    settings.staffPin,
+    settings.ownerPin,
+    settings.requirePin
+  );
+  if (role === null) {
+    return NextResponse.json(
+      { error: 'Staff authentication required' },
+      { status: 401 }
+    );
+  }
+  if (requiredRole === 'owner' && role !== 'owner') {
+    return NextResponse.json(
+      { error: 'Owner Admin PIN required' },
+      { status: 403 }
+    );
+  }
+  return null;
 }

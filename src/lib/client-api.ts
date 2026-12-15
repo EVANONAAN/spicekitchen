@@ -6,10 +6,12 @@ import type {
   PromoCode,
   ShopSettings,
   StoreHealth,
+  SupplierEntry,
 } from './types';
 
-export type PublicShopSettings = Omit<ShopSettings, 'staffPin'> & {
+export type PublicShopSettings = Omit<ShopSettings, 'staffPin' | 'ownerPin'> & {
   hasStaffPin?: boolean;
+  hasOwnerPin?: boolean;
 };
 
 const SYNC_CHANNEL = 'spice-kitchen-sync';
@@ -152,6 +154,13 @@ export async function fetchExpenses(): Promise<PettyExpense[]> {
   if (!res.ok) throw new Error('Failed to load expenses');
   const data = (await res.json()) as { expenses: PettyExpense[] };
   return data.expenses;
+}
+
+export async function fetchSuppliers(): Promise<SupplierEntry[]> {
+  const res = await fetch(`/api/suppliers?_t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load suppliers');
+  const data = (await res.json()) as { suppliers: SupplierEntry[] };
+  return data.suppliers;
 }
 
 export async function fetchPromos(): Promise<PromoCode[]> {

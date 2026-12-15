@@ -147,4 +147,17 @@
     box-shadow: none !important;
     border: none !important;
   }
+
+  .print-only-receipt[data-paper='58mm'] {
+    width: 56mm !important;
+    padding: 2mm !important;
+    font-size: 10px !important;
+  }
+
+  .print-copy-break {
+    page-break-before: always;
+    border-top: 1px dashed #999999;
+    margin-top: 8mm;
+    padding-top: 6mm;
+  }
 }

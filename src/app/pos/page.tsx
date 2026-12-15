@@ -8,6 +8,7 @@ import {
   CreditCard,
   Edit3,
   Gift,
+  MessageCircle,
   Minus,
   Plus,
   Printer,
@@ -44,10 +45,12 @@ import {
   isBeverageSection,
   SECTION_ORDER,
 } from '@/lib/menu-seed';
+import { buildWhatsappBillUrl } from '@/lib/translations';
 import type {
   MenuItem,
   Order,
   OrderItem,
+  OrderSource,
   OrderStatus,
   OrderType,
   PaymentMethod,
@@ -109,6 +112,8 @@ export default function PosPage() {
   const [posPromo, setPosPromo] = useState<{ code: string; discount: number } | null>(null);
   const [posPromoMsg, setPosPromoMsg] = useState('');
   const [posOrderType, setPosOrderType] = useState<OrderType>('dine-in');
+  const [posOrderSource, setPosOrderSource] = useState<OrderSource>('pos');
+  const [posCashierName, setPosCashierName] = useState('');
   const [posDiscount, setPosDiscount] = useState('0');
   const [posPayMethod, setPosPayMethod] = useState<'unpaid' | 'cash' | 'upi' | 'card' | 'split'>('cash');
   const [posSplitCash, setPosSplitCash] = useState('0');
@@ -127,21 +132,24 @@ export default function PosPage() {
       if (knownPendingIdsRef.current === null) {
         knownPendingIdsRef.current = new Set(ordersRes.map((o) => o.id));
       } else {
-        let hasNewIncoming = false;
+        let firstNewKiosk: Order | null = null;
         for (const o of ordersRes) {
           if (!knownPendingIdsRef.current.has(o.id)) {
             knownPendingIdsRef.current.add(o.id);
-            if (o.source === 'kiosk' && o.status === 'pending') {
-              hasNewIncoming = true;
+            if (o.source === 'kiosk' && o.status === 'pending' && !firstNewKiosk) {
+              firstNewKiosk = o;
             }
           }
         }
-        if (hasNewIncoming && kitchenDingEnabled) {
-          playAttentionChime();
+        if (firstNewKiosk) {
+          if (kitchenDingEnabled) playAttentionChime();
+          if (settings.autoPrintKotOnKioskOrder) {
+            setReceiptState({ order: firstNewKiosk, mode: 'kot' });
+          }
         }
       }
     },
-    [kitchenDingEnabled]
+    [kitchenDingEnabled, settings.autoPrintKotOnKioskOrder]
   );
 
   const loadOrdersOnly = useCallback(
@@ -339,8 +347,11 @@ export default function PosPage() {
   const posManualDisc = Math.max(0, Math.min(posSubtotal, Number(posDiscount) || 0));
   const posPromoDisc = posPromo ? Math.min(posSubtotal, posPromo.discount) : 0;
   const posDiscNum = Math.min(posSubtotal, posManualDisc + posLoyaltyDisc + posPromoDisc);
-  const posTax = Math.round((((posSubtotal - posDiscNum) * settings.gstRate) / 100) * 100) / 100;
-  const posTotal = Math.round((posSubtotal - posDiscNum + posTax) * 100) / 100;
+  const posParcelCharge =
+    settings.parcelChargeEnabled && posOrderType === 'takeaway'
+      ? Math.max(0, Number(settings.parcelChargePerOrder ?? 0))
+      : 0;
+  const posTotal = Math.max(0, Math.round((posSubtotal - posDiscNum + posParcelCharge) * 100) / 100);
 
   function addPosItem(item: MenuItem) {
     setPosCart((prev) => {
@@ -451,7 +462,8 @@ export default function PosPage() {
           customerName: posCustomerName.trim() || 'Walk-in Guest',
           customerPhone: posCustomerPhone.trim() || undefined,
           orderType: posOrderType,
-          source: 'pos',
+          source: posOrderSource,
+          cashierName: posCashierName.trim() || undefined,
           items: posCart,
           orderNote: posNote.trim(),
           discount: posManualDisc,
@@ -493,10 +505,9 @@ export default function PosPage() {
   const settlePayable = useMemo(() => {
     if (!settlingOrder) return 0;
     const disc = Math.max(0, Math.min(settlingOrder.subtotal, Number(settleDiscount) || 0));
-    const taxable = Math.max(0, settlingOrder.subtotal - disc);
-    const tax = Math.round(((taxable * settings.gstRate) / 100) * 100) / 100;
-    return Math.round((taxable + tax) * 100) / 100;
-  }, [settlingOrder, settleDiscount, settings.gstRate]);
+    const net = Math.max(0, settlingOrder.subtotal - disc) + (settlingOrder.parcelCharge ?? 0);
+    return Math.round(net * 100) / 100;
+  }, [settlingOrder, settleDiscount]);
 
   async function confirmSettlement(completeOrder: boolean) {
     if (!settlingOrder) return;
@@ -912,6 +923,20 @@ export default function PosPage() {
                             KOT
                           </button>
 
+                          <a
+                            href={buildWhatsappBillUrl(
+                              order,
+                              settings,
+                              typeof window !== 'undefined' ? window.location.origin : ''
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                            title="Send Bill & Live Tracker on WhatsApp"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                          </a>
+
                           {(order.status === 'pending' || order.status === 'preparing') &&
                           order.paymentStatus !== 'paid' ? (
                             <button
@@ -1076,15 +1101,31 @@ export default function PosPage() {
                     </div>
                   ) : null}
 
-                  <div className="mt-2">
+                  <div className="mt-2 grid grid-cols-3 gap-2">
                     <select
                       value={posOrderType}
                       onChange={(e) => setPosOrderType(e.target.value as OrderType)}
-                      className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-semibold outline-none"
+                      className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-semibold outline-none"
                     >
                       <option value="dine-in">Dine-In</option>
-                      <option value="takeaway">Parcel / Takeaway</option>
+                      <option value="takeaway">Parcel</option>
                     </select>
+                    <select
+                      value={posOrderSource}
+                      onChange={(e) => setPosOrderSource(e.target.value as OrderSource)}
+                      className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-semibold outline-none"
+                    >
+                      <option value="pos">Counter POS</option>
+                      <option value="swiggy">Swiggy</option>
+                      <option value="zomato">Zomato</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={posCashierName}
+                      onChange={(e) => setPosCashierName(e.target.value)}
+                      placeholder="Cashier"
+                      className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-medium outline-none"
+                    />
                   </div>
 
                   <div className="mt-3 max-h-52 space-y-2 overflow-y-auto pr-1">
@@ -1275,16 +1316,16 @@ export default function PosPage() {
                       <span>Subtotal</span>
                       <span className="font-mono font-semibold">{formatINR(posSubtotal)}</span>
                     </div>
+                    {posParcelCharge > 0 ? (
+                      <div className="flex justify-between text-[#6B4C4E]">
+                        <span>Parcel Packing</span>
+                        <span className="font-mono font-semibold">{formatINR(posParcelCharge)}</span>
+                      </div>
+                    ) : null}
                     {posDiscNum > 0 ? (
                       <div className="flex justify-between text-emerald-700">
                         <span>Total Discount</span>
                         <span className="font-mono font-semibold">-{formatINR(posDiscNum)}</span>
-                      </div>
-                    ) : null}
-                    {settings.gstRate > 0 ? (
-                      <div className="flex justify-between text-[#6B4C4E]">
-                        <span>GST ({settings.gstRate}%)</span>
-                        <span className="font-mono font-semibold">{formatINR(posTax)}</span>
                       </div>
                     ) : null}
                     <div className="flex justify-between text-base font-bold text-[#1B1112]">

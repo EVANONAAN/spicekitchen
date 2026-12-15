@@ -17,6 +17,7 @@ import type {
   PromoCode,
   ShopSettings,
   StoreHealth,
+  SupplierEntry,
 } from './types';
 
 function getDatabaseUrl(): string | null {
@@ -82,8 +83,13 @@ async function ensurePgSchema(): Promise<void> {
         CREATE TABLE IF NOT EXISTS sk_menu_items (
           id TEXT PRIMARY KEY,
           section TEXT NOT NULL,
+          section_ta TEXT,
           name TEXT NOT NULL,
+          name_ta TEXT,
           price INTEGER NOT NULL,
+          cost_price DOUBLE PRECISION,
+          daily_stock INTEGER,
+          remaining_stock INTEGER,
           dietary TEXT NOT NULL DEFAULT 'veg',
           is_addon BOOLEAN NOT NULL DEFAULT FALSE,
           available BOOLEAN NOT NULL DEFAULT TRUE,
@@ -97,6 +103,11 @@ async function ensurePgSchema(): Promise<void> {
       `
     );
 
+    await runDdlSafe(() => sql`ALTER TABLE sk_menu_items ADD COLUMN IF NOT EXISTS section_ta TEXT`);
+    await runDdlSafe(() => sql`ALTER TABLE sk_menu_items ADD COLUMN IF NOT EXISTS name_ta TEXT`);
+    await runDdlSafe(() => sql`ALTER TABLE sk_menu_items ADD COLUMN IF NOT EXISTS cost_price DOUBLE PRECISION`);
+    await runDdlSafe(() => sql`ALTER TABLE sk_menu_items ADD COLUMN IF NOT EXISTS daily_stock INTEGER`);
+    await runDdlSafe(() => sql`ALTER TABLE sk_menu_items ADD COLUMN IF NOT EXISTS remaining_stock INTEGER`);
     await runDdlSafe(
       () => sql`ALTER TABLE sk_menu_items ADD COLUMN IF NOT EXISTS upsell_for_sections JSONB`
     );
@@ -154,6 +165,28 @@ async function ensurePgSchema(): Promise<void> {
     );
     await runDdlSafe(
       () => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS loyalty_discount DOUBLE PRECISION NOT NULL DEFAULT 0`
+    );
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS parcel_charge DOUBLE PRECISION NOT NULL DEFAULT 0`
+    );
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS aggregator_fee DOUBLE PRECISION NOT NULL DEFAULT 0`
+    );
+    await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS cashier_name TEXT`);
+
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_suppliers (
+          id TEXT PRIMARY KEY,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          vendor_name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          quantity_desc TEXT NOT NULL,
+          total_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+          paid_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+          notes TEXT
+        )
+      `
     );
 
     await runDdlSafe(
@@ -236,18 +269,20 @@ async function ensurePgSchema(): Promise<void> {
       const seed = createSeedMenu();
       await sql`
         INSERT INTO sk_menu_items (
-          id, section, name, price, dietary, is_addon,
+          id, section, section_ta, name, name_ta, price, dietary, is_addon,
           available, featured, verification_note, verified, sort_order,
           upsell_for_sections, addon_sections
         )
         SELECT
-          id, section, name, price, dietary, "isAddon",
+          id, section, "sectionTa", name, "nameTa", price, dietary, "isAddon",
           available, featured, "verificationNote", verified, "sortOrder",
           "upsellForSections", "addonSections"
         FROM jsonb_to_recordset(${JSON.stringify(seed)}::jsonb) AS x(
           id TEXT,
           section TEXT,
+          "sectionTa" TEXT,
           name TEXT,
+          "nameTa" TEXT,
           price INTEGER,
           dietary TEXT,
           "isAddon" BOOLEAN,
@@ -275,6 +310,7 @@ interface LocalState {
   orders: Order[];
   customers: CustomerLoyalty[];
   expenses: PettyExpense[];
+  suppliers: SupplierEntry[];
   promos: PromoCode[];
   settings: ShopSettings;
   dailyCounters: Record<string, number>;
@@ -308,6 +344,7 @@ async function readLocalState(): Promise<LocalState> {
       orders: Array.isArray(parsed.orders) ? parsed.orders : [],
       customers: Array.isArray(parsed.customers) ? parsed.customers : [],
       expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+      suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
       promos: Array.isArray(parsed.promos) ? parsed.promos : [],
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
       dailyCounters: parsed.dailyCounters ?? {},
@@ -318,6 +355,7 @@ async function readLocalState(): Promise<LocalState> {
       orders: [],
       customers: [],
       expenses: [],
+      suppliers: [],
       promos: [],
       settings: { ...DEFAULT_SETTINGS },
       dailyCounters: {},
@@ -350,8 +388,16 @@ function mapPgMenuItem(row: Record<string, unknown>): MenuItem {
   return {
     id: String(row.id),
     section: String(row.section),
+    sectionTa: row.section_ta ? String(row.section_ta) : undefined,
     name: String(row.name),
+    nameTa: row.name_ta ? String(row.name_ta) : undefined,
     price: Number(row.price),
+    costPrice: row.cost_price !== null && row.cost_price !== undefined ? Number(row.cost_price) : null,
+    dailyStock: row.daily_stock !== null && row.daily_stock !== undefined ? Number(row.daily_stock) : null,
+    remainingStock:
+      row.remaining_stock !== null && row.remaining_stock !== undefined
+        ? Number(row.remaining_stock)
+        : null,
     dietary: (row.dietary as MenuItem['dietary']) || 'veg',
     isAddon: Boolean(row.is_addon),
     available: Boolean(row.available),
@@ -385,6 +431,7 @@ function mapPgOrder(row: Record<string, unknown>): Order {
     orderNote: String(row.order_note ?? ''),
     cancelReason: row.cancel_reason ? String(row.cancel_reason) : undefined,
     subtotal: Number(row.subtotal),
+    parcelCharge: Number(row.parcel_charge ?? 0),
     discount: Number(row.discount ?? 0),
     promoCode: row.promo_code ? String(row.promo_code) : undefined,
     promoDiscount: Number(row.promo_discount ?? 0),
@@ -393,12 +440,27 @@ function mapPgOrder(row: Record<string, unknown>): Order {
     taxRate: Number(row.tax_rate ?? 0),
     taxAmount: Number(row.tax_amount ?? 0),
     total: Number(row.total),
+    aggregatorFee: Number(row.aggregator_fee ?? 0),
+    cashierName: row.cashier_name ? String(row.cashier_name) : undefined,
     status: (row.status as OrderStatus) || 'pending',
     paymentStatus: (row.payment_status as PaymentStatus) || 'unpaid',
     paymentMethod: row.payment_method ? (row.payment_method as PaymentMethod) : null,
     paymentSplit: rawSplit ? (rawSplit as PaymentSplit) : undefined,
     upiClaimed: Boolean(row.upi_claimed),
     voiceAnnouncedCount: Number(row.voice_announced_count ?? 0),
+  };
+}
+
+function mapPgSupplier(row: Record<string, unknown>): SupplierEntry {
+  return {
+    id: String(row.id),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    vendorName: String(row.vendor_name),
+    category: String(row.category),
+    quantityDesc: String(row.quantity_desc),
+    totalAmount: Number(row.total_amount ?? 0),
+    paidAmount: Number(row.paid_amount ?? 0),
+    notes: row.notes ? String(row.notes) : undefined,
   };
 }
 
@@ -550,12 +612,39 @@ export async function updateMenuItem(
         patch.price !== undefined
           ? Math.max(0, Math.round(Number(patch.price)))
           : current.price,
+      costPrice:
+        patch.costPrice !== undefined
+          ? patch.costPrice === null
+            ? null
+            : Math.max(0, Math.round(Number(patch.costPrice) * 100) / 100)
+          : current.costPrice,
+      dailyStock:
+        patch.dailyStock !== undefined
+          ? patch.dailyStock === null || Number(patch.dailyStock) <= 0
+            ? null
+            : Math.round(Number(patch.dailyStock))
+          : current.dailyStock,
+      remainingStock:
+        patch.remainingStock !== undefined
+          ? patch.remainingStock === null
+            ? null
+            : Math.max(0, Math.round(Number(patch.remainingStock)))
+          : patch.dailyStock !== undefined
+          ? patch.dailyStock === null || Number(patch.dailyStock) <= 0
+            ? null
+            : Math.round(Number(patch.dailyStock))
+          : current.remainingStock,
     };
     const rows = await sql`
       UPDATE sk_menu_items SET
         section = ${next.section},
+        section_ta = ${next.sectionTa ?? null},
         name = ${next.name},
+        name_ta = ${next.nameTa ?? null},
         price = ${next.price},
+        cost_price = ${next.costPrice ?? null},
+        daily_stock = ${next.dailyStock ?? null},
+        remaining_stock = ${next.remainingStock ?? null},
         dietary = ${next.dietary},
         is_addon = ${next.isAddon},
         available = ${next.available},
@@ -583,9 +672,54 @@ export async function updateMenuItem(
         patch.price !== undefined
           ? Math.max(0, Math.round(Number(patch.price)))
           : current.price,
+      costPrice:
+        patch.costPrice !== undefined
+          ? patch.costPrice === null
+            ? null
+            : Math.max(0, Math.round(Number(patch.costPrice) * 100) / 100)
+          : current.costPrice,
+      dailyStock:
+        patch.dailyStock !== undefined
+          ? patch.dailyStock === null || Number(patch.dailyStock) <= 0
+            ? null
+            : Math.round(Number(patch.dailyStock))
+          : current.dailyStock,
+      remainingStock:
+        patch.remainingStock !== undefined
+          ? patch.remainingStock === null
+            ? null
+            : Math.max(0, Math.round(Number(patch.remainingStock)))
+          : patch.dailyStock !== undefined
+          ? patch.dailyStock === null || Number(patch.dailyStock) <= 0
+            ? null
+            : Math.round(Number(patch.dailyStock))
+          : current.remainingStock,
     };
     state.menu[idx] = next;
     return next;
+  });
+}
+
+export async function resetDailyBatchStock(): Promise<MenuItem[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    await sql`
+      UPDATE sk_menu_items
+      SET remaining_stock = daily_stock, available = TRUE
+      WHERE daily_stock IS NOT NULL AND daily_stock > 0
+    `;
+    return listMenuItems();
+  }
+  return mutateLocalState((state) => {
+    state.menu = state.menu.map((m) =>
+      m.dailyStock && m.dailyStock > 0
+        ? { ...m, remainingStock: m.dailyStock, available: true }
+        : m
+    );
+    return [...state.menu].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
+    );
   });
 }
 
@@ -666,6 +800,23 @@ export async function deleteMenuItem(id: string): Promise<boolean> {
   });
 }
 
+function migrateLegacySettings(raw: Partial<ShopSettings>): ShopSettings {
+  const merged: ShopSettings = { ...DEFAULT_SETTINGS, ...raw, gstRate: 0 };
+  if (!raw.address || raw.address === 'Main Market Counter, Near Bus Stand') {
+    merged.address = DEFAULT_SETTINGS.address;
+  }
+  if (!raw.phone || raw.phone === '+91 98765 43210') {
+    merged.phone = DEFAULT_SETTINGS.phone;
+  }
+  if (!raw.whatsappNumber) {
+    merged.whatsappNumber = DEFAULT_SETTINGS.whatsappNumber;
+  }
+  if (!raw.ownerPin) {
+    merged.ownerPin = DEFAULT_SETTINGS.ownerPin;
+  }
+  return merged;
+}
+
 export async function getSettings(): Promise<ShopSettings> {
   if (getDatabaseUrl()) {
     await ensurePgSchema();
@@ -673,10 +824,10 @@ export async function getSettings(): Promise<ShopSettings> {
     const rows = await sql`SELECT data FROM sk_settings WHERE id = 'default' LIMIT 1`;
     if (rows.length === 0) return { ...DEFAULT_SETTINGS };
     const raw = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
-    return { ...DEFAULT_SETTINGS, ...(raw as Partial<ShopSettings>) };
+    return migrateLegacySettings(raw as Partial<ShopSettings>);
   }
   const state = await readLocalState();
-  return state.settings;
+  return migrateLegacySettings(state.settings);
 }
 
 export async function updateSettings(patch: Partial<ShopSettings>): Promise<ShopSettings> {
@@ -684,7 +835,17 @@ export async function updateSettings(patch: Partial<ShopSettings>): Promise<Shop
   const next: ShopSettings = {
     ...current,
     ...patch,
-    gstRate: patch.gstRate !== undefined ? Math.max(0, Number(patch.gstRate)) : current.gstRate,
+    gstRate: 0,
+    parcelChargePerOrder:
+      patch.parcelChargePerOrder !== undefined
+        ? Math.max(0, Math.round(Number(patch.parcelChargePerOrder)))
+        : current.parcelChargePerOrder,
+    aggregatorCommissionPct:
+      patch.aggregatorCommissionPct !== undefined
+        ? Math.min(50, Math.max(0, Number(patch.aggregatorCommissionPct)))
+        : current.aggregatorCommissionPct,
+    receiptCopies: patch.receiptCopies === 2 ? 2 : patch.receiptCopies === 1 ? 1 : current.receiptCopies,
+    paperWidth: patch.paperWidth === '80mm' ? '80mm' : patch.paperWidth === '58mm' ? '58mm' : current.paperWidth,
     voiceRate:
       patch.voiceRate !== undefined
         ? Math.min(1.5, Math.max(0.6, Number(patch.voiceRate)))
@@ -829,6 +990,7 @@ export interface CreateOrderInput {
   paymentStatus?: PaymentStatus;
   paymentMethod?: PaymentMethod;
   paymentSplit?: PaymentSplit;
+  cashierName?: string;
   status?: OrderStatus;
 }
 
@@ -840,11 +1002,26 @@ export async function createOrder(
   const manualDiscount = Math.max(0, Math.min(subtotal, Math.round(Number(input.discount ?? 0))));
   const now = new Date().toISOString();
   const status: OrderStatus = input.status ?? 'pending';
+  const orderType: OrderType = input.orderType ?? 'dine-in';
+  const source: OrderSource = input.source ?? 'kiosk';
   const dayKey = getShopDayKey();
   const counterKey = `daily_token_${dayKey}`;
   const normalizedPhone = normalizeIndianPhone(input.customerPhone);
   const cleanName = (input.customerName || 'Counter Guest').trim();
   const cleanPromoCode = input.promoCode?.trim().toUpperCase() || undefined;
+  const parcelCharge =
+    settings.parcelChargeEnabled && orderType === 'takeaway'
+      ? Math.max(0, Number(settings.parcelChargePerOrder ?? 0))
+      : 0;
+  const cashierName = input.cashierName?.trim().slice(0, 40) || undefined;
+
+  // Compute item qty counts for batch stock decrement
+  const qtyByItemId = new Map<string, number>();
+  for (const line of input.items) {
+    if (line.menuItemId) {
+      qtyByItemId.set(line.menuItemId, (qtyByItemId.get(line.menuItemId) ?? 0) + line.qty);
+    }
+  }
 
   if (getDatabaseUrl()) {
     await ensurePgSchema();
@@ -874,10 +1051,14 @@ export async function createOrder(
       subtotal,
       manualDiscount + promoDiscount + loyaltyDiscount
     );
-    const taxable = Math.max(0, subtotal - totalDiscount);
-    const taxRate = settings.gstRate;
-    const taxAmount = Math.round(((taxable * taxRate) / 100) * 100) / 100;
-    const total = Math.round((taxable + taxAmount) * 100) / 100;
+    const netAmount = Math.max(0, subtotal - totalDiscount) + parcelCharge;
+    const taxRate = 0;
+    const taxAmount = 0;
+    const total = Math.round(netAmount * 100) / 100;
+    const aggregatorFee =
+      source === 'swiggy' || source === 'zomato'
+        ? Math.round(total * ((settings.aggregatorCommissionPct || 0) / 100) * 100) / 100
+        : 0;
 
     const counterRows = await sql`
       INSERT INTO sk_counters (id, value)
@@ -894,22 +1075,22 @@ export async function createOrder(
       INSERT INTO sk_orders (
         id, token_number, created_at, updated_at, ready_at,
         customer_name, customer_phone, table_label, order_type, source,
-        items, order_note, subtotal, discount,
+        items, order_note, subtotal, parcel_charge, discount,
         promo_code, promo_discount, loyalty_reward_applied, loyalty_discount,
-        tax_rate, tax_amount, total,
+        tax_rate, tax_amount, total, aggregator_fee, cashier_name,
         status, payment_status, payment_method, payment_split, upi_claimed, voice_announced_count
       ) VALUES (
         ${id}, ${tokenNumber}, ${now}, ${now}, ${readyAt},
         ${cleanName},
         ${normalizedPhone},
         ${input.tableLabel?.trim() || null},
-        ${input.orderType ?? 'dine-in'},
-        ${input.source ?? 'kiosk'},
+        ${orderType},
+        ${source},
         ${JSON.stringify(input.items)}::jsonb,
         ${(input.orderNote || '').trim()},
-        ${subtotal}, ${totalDiscount},
+        ${subtotal}, ${parcelCharge}, ${totalDiscount},
         ${appliedPromoCode ?? null}, ${promoDiscount}, ${loyaltyEligible}, ${loyaltyDiscount},
-        ${taxRate}, ${taxAmount}, ${total},
+        ${taxRate}, ${taxAmount}, ${total}, ${aggregatorFee}, ${cashierName ?? null},
         ${status},
         ${input.paymentStatus ?? 'unpaid'},
         ${input.paymentMethod ?? null},
@@ -919,6 +1100,22 @@ export async function createOrder(
       )
       RETURNING *
     `;
+
+    // Decrement batch stock for finite items & auto-disable when 0
+    for (const [menuItemId, orderedQty] of qtyByItemId.entries()) {
+      await sql`
+        UPDATE sk_menu_items
+        SET
+          remaining_stock = GREATEST(0, COALESCE(remaining_stock, daily_stock) - ${orderedQty}),
+          available = CASE
+            WHEN GREATEST(0, COALESCE(remaining_stock, daily_stock) - ${orderedQty}) <= 0 THEN FALSE
+            ELSE available
+          END
+        WHERE id = ${menuItemId}
+          AND daily_stock IS NOT NULL
+          AND daily_stock > 0
+      `;
+    }
 
     if (appliedPromoCode && promoDiscount > 0) {
       await sql`
@@ -973,10 +1170,14 @@ export async function createOrder(
       subtotal,
       manualDiscount + promoDiscount + loyaltyDiscount
     );
-    const taxable = Math.max(0, subtotal - totalDiscount);
-    const taxRate = settings.gstRate;
-    const taxAmount = Math.round(((taxable * taxRate) / 100) * 100) / 100;
-    const total = Math.round((taxable + taxAmount) * 100) / 100;
+    const netAmount = Math.max(0, subtotal - totalDiscount) + parcelCharge;
+    const taxRate = 0;
+    const taxAmount = 0;
+    const total = Math.round(netAmount * 100) / 100;
+    const aggregatorFee =
+      source === 'swiggy' || source === 'zomato'
+        ? Math.round(total * ((settings.aggregatorCommissionPct || 0) / 100) * 100) / 100
+        : 0;
 
     const tokenNumber = (state.dailyCounters[counterKey] ?? 0) + 1;
     state.dailyCounters[counterKey] = tokenNumber;
@@ -991,11 +1192,12 @@ export async function createOrder(
       customerName: cleanName,
       customerPhone: normalizedPhone ?? undefined,
       tableLabel: input.tableLabel?.trim() || undefined,
-      orderType: input.orderType ?? 'dine-in',
-      source: input.source ?? 'kiosk',
+      orderType,
+      source,
       items: input.items,
       orderNote: (input.orderNote || '').trim(),
       subtotal,
+      parcelCharge,
       discount: totalDiscount,
       promoCode: appliedPromoCode,
       promoDiscount,
@@ -1004,6 +1206,8 @@ export async function createOrder(
       taxRate,
       taxAmount,
       total,
+      aggregatorFee,
+      cashierName,
       status,
       paymentStatus: input.paymentStatus ?? 'unpaid',
       paymentMethod: input.paymentMethod ?? null,
@@ -1012,6 +1216,21 @@ export async function createOrder(
       voiceAnnouncedCount: status === 'ready' ? 1 : 0,
     };
     state.orders.unshift(order);
+
+    // Decrement finite daily batch stock & auto-mark Sold Out at 0
+    for (const item of state.menu) {
+      if (item.dailyStock && item.dailyStock > 0) {
+        const orderedQty = qtyByItemId.get(item.id) ?? 0;
+        if (orderedQty > 0) {
+          const currentRem = item.remainingStock ?? item.dailyStock;
+          const nextRem = Math.max(0, currentRem - orderedQty);
+          item.remainingStock = nextRem;
+          if (nextRem <= 0) {
+            item.available = false;
+          }
+        }
+      }
+    }
 
     if (promoObj && promoDiscount > 0) {
       promoObj.redemptions += 1;
@@ -1084,9 +1303,10 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
       patch.discount !== undefined
         ? Math.max(0, Math.min(nextSubtotal, Math.round(Number(patch.discount))))
         : Math.min(nextSubtotal, current.discount);
-    const taxable = Math.max(0, nextSubtotal - nextDiscount);
-    const nextTaxAmount = Math.round(((taxable * current.taxRate) / 100) * 100) / 100;
-    const nextTotal = Math.round((taxable + nextTaxAmount) * 100) / 100;
+    const parcelCharge = current.parcelCharge ?? 0;
+    const netAmount = Math.max(0, nextSubtotal - nextDiscount) + parcelCharge;
+    const nextTaxAmount = 0;
+    const nextTotal = Math.round(netAmount * 100) / 100;
 
     const nextCancelReason =
       patch.cancelReason !== undefined ? patch.cancelReason.trim() || null : current.cancelReason ?? null;
@@ -1134,9 +1354,10 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
       patch.discount !== undefined
         ? Math.max(0, Math.min(nextSubtotal, Math.round(Number(patch.discount))))
         : Math.min(nextSubtotal, current.discount);
-    const taxable = Math.max(0, nextSubtotal - nextDiscount);
-    const nextTaxAmount = Math.round(((taxable * current.taxRate) / 100) * 100) / 100;
-    const nextTotal = Math.round((taxable + nextTaxAmount) * 100) / 100;
+    const parcelCharge = current.parcelCharge ?? 0;
+    const netAmount = Math.max(0, nextSubtotal - nextDiscount) + parcelCharge;
+    const nextTaxAmount = 0;
+    const nextTotal = Math.round(netAmount * 100) / 100;
 
     const updated: Order = {
       ...current,
@@ -1364,18 +1585,20 @@ export async function resetDemoMenu(): Promise<MenuItem[]> {
     const sql = getSql();
     await sql`
       INSERT INTO sk_menu_items (
-        id, section, name, price, dietary, is_addon,
+        id, section, section_ta, name, name_ta, price, dietary, is_addon,
         available, featured, verification_note, verified, sort_order,
         upsell_for_sections, addon_sections
       )
       SELECT
-        id, section, name, price, dietary, "isAddon",
+        id, section, "sectionTa", name, "nameTa", price, dietary, "isAddon",
         available, featured, "verificationNote", verified, "sortOrder",
         "upsellForSections", "addonSections"
       FROM jsonb_to_recordset(${JSON.stringify(seed)}::jsonb) AS x(
         id TEXT,
         section TEXT,
+        "sectionTa" TEXT,
         name TEXT,
+        "nameTa" TEXT,
         price INTEGER,
         dietary TEXT,
         "isAddon" BOOLEAN,
@@ -1400,5 +1623,99 @@ export async function resetDemoMenu(): Promise<MenuItem[]> {
       }
     }
     return state.menu;
+  });
+}
+
+export async function listSuppliers(): Promise<SupplierEntry[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM sk_suppliers
+      ORDER BY created_at DESC
+      LIMIT 300
+    `;
+    return rows.map(mapPgSupplier);
+  }
+  const state = await readLocalState();
+  return [...state.suppliers].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+export async function addSupplierEntry(input: {
+  vendorName: string;
+  category: string;
+  quantityDesc: string;
+  totalAmount: number;
+  paidAmount: number;
+  notes?: string;
+}): Promise<SupplierEntry> {
+  const totalAmount = Math.max(0, Math.round(Number(input.totalAmount) * 100) / 100);
+  const paidAmount = Math.min(
+    totalAmount,
+    Math.max(0, Math.round(Number(input.paidAmount) * 100) / 100)
+  );
+  const entry: SupplierEntry = {
+    id: `sup-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    vendorName: input.vendorName.trim(),
+    category: input.category.trim() || 'Milk & Dairy',
+    quantityDesc: input.quantityDesc.trim() || '-',
+    totalAmount,
+    paidAmount,
+    notes: input.notes?.trim() || undefined,
+  };
+
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      INSERT INTO sk_suppliers (id, created_at, vendor_name, category, quantity_desc, total_amount, paid_amount, notes)
+      VALUES (${entry.id}, ${entry.createdAt}, ${entry.vendorName}, ${entry.category}, ${entry.quantityDesc}, ${entry.totalAmount}, ${entry.paidAmount}, ${entry.notes ?? null})
+      RETURNING *
+    `;
+    return mapPgSupplier(rows[0]);
+  }
+
+  return mutateLocalState((state) => {
+    state.suppliers.unshift(entry);
+    return entry;
+  });
+}
+
+export async function paySupplierBalance(id: string, addPaidAmount: number): Promise<SupplierEntry | null> {
+  const delta = Math.max(0, Math.round(Number(addPaidAmount) * 100) / 100);
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      UPDATE sk_suppliers
+      SET paid_amount = LEAST(total_amount, paid_amount + ${delta})
+      WHERE id = ${id}
+      RETURNING *
+    `;
+    return rows[0] ? mapPgSupplier(rows[0]) : null;
+  }
+  return mutateLocalState((state) => {
+    const idx = state.suppliers.findIndex((s) => s.id === id);
+    if (idx < 0) return null;
+    const nextPaid = Math.min(state.suppliers[idx].totalAmount, state.suppliers[idx].paidAmount + delta);
+    state.suppliers[idx] = { ...state.suppliers[idx], paidAmount: nextPaid };
+    return state.suppliers[idx];
+  });
+}
+
+export async function deleteSupplierEntry(id: string): Promise<boolean> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`DELETE FROM sk_suppliers WHERE id = ${id} RETURNING id`;
+    return rows.length > 0;
+  }
+  return mutateLocalState((state) => {
+    const before = state.suppliers.length;
+    state.suppliers = state.suppliers.filter((s) => s.id !== id);
+    return state.suppliers.length < before;
   });
 }

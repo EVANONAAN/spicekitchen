@@ -13,7 +13,12 @@ function redactOrder(order: Order): Order {
 
 export async function GET(req: Request) {
   const settings = await getSettings();
-  const isStaff = isStaffAuthorized(req, settings.staffPin, settings.requirePin);
+  const isStaff = isStaffAuthorized(
+    req,
+    settings.staffPin,
+    settings.requirePin,
+    settings.ownerPin
+  );
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({

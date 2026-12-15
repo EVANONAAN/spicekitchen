@@ -5,15 +5,18 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  Clock,
   Database,
   Download,
   Edit3,
   LayoutDashboard,
   LogOut,
+  MessageCircle,
   Plus,
   Printer,
   QrCode,
   ReceiptText,
+  RefreshCw,
   Save,
   Search,
   Settings,
@@ -21,6 +24,7 @@ import {
   Star,
   Tag,
   Trash2,
+  Truck,
   Users,
   UtensilsCrossed,
   Volume2,
@@ -41,11 +45,13 @@ import {
   fetchOrders,
   fetchPromos,
   fetchSettings,
+  fetchSuppliers,
   formatDateTime,
   formatINR,
   type PublicShopSettings,
 } from '@/lib/client-api';
 import { DEFAULT_SETTINGS, SECTION_ORDER } from '@/lib/menu-seed';
+import { normalizeWhatsappDigits } from '@/lib/translations';
 import type {
   CustomerLoyalty,
   DietaryType,
@@ -54,6 +60,7 @@ import type {
   PettyExpense,
   PromoCode,
   StoreHealth,
+  SupplierEntry,
   VoiceLocale,
 } from '@/lib/types';
 import { announceOrderReady, unlockAudio } from '@/lib/voice';
@@ -74,12 +81,14 @@ export default function AdminPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<CustomerLoyalty[]>([]);
   const [expenses, setExpenses] = useState<PettyExpense[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierEntry[]>([]);
   const [promos, setPromos] = useState<PromoCode[]>([]);
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [health, setHealth] = useState<StoreHealth | null>(null);
   const [todayYmd, setTodayYmd] = useState('');
   const [yesterdayYmd, setYesterdayYmd] = useState('');
   const [sevenDaysAgoMs, setSevenDaysAgoMs] = useState(0);
+  const [nowEpochMs, setNowEpochMs] = useState(0);
   const [originUrl, setOriginUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState('');
@@ -89,13 +98,20 @@ export default function AdminPage() {
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
 
-  // Z-Report & Petty Cash inputs
+  // Z-Report, Shifts, Petty Cash & Suppliers
+  const [shiftFilter, setShiftFilter] = useState<'all' | 'morning' | 'evening'>('all');
+  const [shiftCashier, setShiftCashier] = useState('');
   const [openingFloat, setOpeningFloat] = useState('500');
   const [actualDrawerCash, setActualDrawerCash] = useState('');
   const [expCategory, setExpCategory] = useState('Milk & Dairy');
   const [expDesc, setExpDesc] = useState('');
   const [expAmount, setExpAmount] = useState('');
   const [expCash, setExpCash] = useState(true);
+  const [supVendor, setSupVendor] = useState('');
+  const [supCategory, setSupCategory] = useState('Milk & Dairy');
+  const [supQty, setSupQty] = useState('');
+  const [supTotal, setSupTotal] = useState('');
+  const [supPaid, setSupPaid] = useState('');
   const [printArtifact, setPrintArtifact] = useState<'zreport' | 'qrposter'>('zreport');
 
   // Menu manager state
@@ -106,11 +122,12 @@ export default function AdminPage() {
   const [bulkMode, setBulkMode] = useState<'flat' | 'percent'>('flat');
   const [bulkValue, setBulkValue] = useState('5');
 
-  // Promo builder state
+  // Promo & Loyalty segmentation state
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [promoType, setPromoType] = useState<'flat' | 'percent'>('flat');
   const [promoValue, setPromoValue] = useState('10');
   const [promoMinOrder, setPromoMinOrder] = useState('50');
+  const [customerSegment, setCustomerSegment] = useState<'all' | 'regulars' | 'freereward' | 'lapsed'>('all');
 
   // Orders ledger state
   const [orderSearch, setOrderSearch] = useState('');
@@ -119,6 +136,7 @@ export default function AdminPage() {
   // Settings & QR Poster state
   const [settingsForm, setSettingsForm] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [newPin, setNewPin] = useState('');
+  const [newOwnerPin, setNewOwnerPin] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [qrPosterLabel, setQrPosterLabel] = useState('Table 1');
 
@@ -135,16 +153,18 @@ export default function AdminPage() {
         fetchSettings(),
         fetchHealth(),
       ]);
-      const [c, ex, pr] = await Promise.all([
+      const [c, ex, pr, sup] = await Promise.all([
         fetchCustomers().catch(() => []),
         fetchExpenses().catch(() => []),
         fetchPromos().catch(() => []),
+        fetchSuppliers().catch(() => []),
       ]);
       setMenu(m);
       setOrders(o);
       setCustomers(c);
       setExpenses(ex);
       setPromos(pr);
+      setSuppliers(sup);
       setSettings(s);
       setSettingsForm(s);
       setHealth(h);
@@ -154,6 +174,7 @@ export default function AdminPage() {
       setTodayYmd(toLocalYmd(now));
       setYesterdayYmd(toLocalYmd(yest));
       setSevenDaysAgoMs(now.getTime() - 7 * 86400000);
+      setNowEpochMs(now.getTime());
       if (typeof window !== 'undefined') {
         setOriginUrl(window.location.origin);
       }
@@ -196,10 +217,29 @@ export default function AdminPage() {
     [expenses, datePreset, todayYmd, yesterdayYmd, sevenDaysAgoMs, customStart, customEnd]
   );
 
-  // Analytics & Z-Report
+  // Analytics & Shift Z-Report
   const analytics = useMemo(() => {
-    const validOrders = dateFilteredOrders.filter((o) => o.status !== 'cancelled');
-    const cancelledOrders = dateFilteredOrders.filter((o) => o.status === 'cancelled');
+    const matchesShift = (iso: string) => {
+      if (shiftFilter === 'all') return true;
+      const d = new Date(iso);
+      const hr = Number(
+        d.toLocaleTimeString('en-GB', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          hour12: false,
+        })
+      );
+      if (shiftFilter === 'morning') return hr >= 5 && hr < 14;
+      return hr >= 14;
+    };
+
+    const validOrders = dateFilteredOrders.filter(
+      (o) => o.status !== 'cancelled' && matchesShift(o.createdAt)
+    );
+    const cancelledOrders = dateFilteredOrders.filter(
+      (o) => o.status === 'cancelled' && matchesShift(o.createdAt)
+    );
+    const shiftExpenses = dateFilteredExpenses.filter((e) => matchesShift(e.createdAt));
 
     const totalRevenue = validOrders.reduce((s, o) => s + o.total, 0);
     const totalDiscounts = validOrders.reduce((s, o) => s + o.discount, 0);
@@ -222,21 +262,51 @@ export default function AdminPage() {
       }
     }
 
-    const totalExpenses = dateFilteredExpenses.reduce((s, e) => s + e.amount, 0);
-    const cashExpenses = dateFilteredExpenses
+    const aggregatorOrders = validOrders.filter(
+      (o) => o.source === 'swiggy' || o.source === 'zomato'
+    );
+    const aggregatorGross = aggregatorOrders.reduce((s, o) => s + o.total, 0);
+    const aggregatorFees = aggregatorOrders.reduce((s, o) => s + (o.aggregatorFee ?? 0), 0);
+
+    const totalExpenses = shiftExpenses.reduce((s, e) => s + e.amount, 0);
+    const cashExpenses = shiftExpenses
       .filter((e) => e.paidFromCash)
       .reduce((s, e) => s + e.amount, 0);
 
-    const itemCounts = new Map<string, { name: string; qty: number; revenue: number }>();
+    const supplierPending = suppliers.reduce(
+      (s, sup) => s + Math.max(0, sup.totalAmount - sup.paidAmount),
+      0
+    );
+
+    const costByName = new Map(
+      menu.map((m) => [m.name, m.costPrice ?? null] as const)
+    );
+    const itemCounts = new Map<
+      string,
+      { name: string; qty: number; revenue: number; profit: number | null }
+    >();
     for (const o of validOrders) {
       for (const item of o.items) {
-        const cur = itemCounts.get(item.name) ?? { name: item.name, qty: 0, revenue: 0 };
+        const cur = itemCounts.get(item.name) ?? {
+          name: item.name,
+          qty: 0,
+          revenue: 0,
+          profit: null,
+        };
         cur.qty += item.qty;
         cur.revenue += item.price * item.qty;
+        const unitCost = costByName.get(item.name);
+        if (unitCost !== null && unitCost !== undefined) {
+          cur.profit = (cur.profit ?? 0) + (item.price - unitCost) * item.qty;
+        }
         itemCounts.set(item.name, cur);
       }
     }
     const topItems = [...itemCounts.values()].sort((a, b) => b.qty - a.qty).slice(0, 6);
+    const topProfitItems = [...itemCounts.values()]
+      .filter((x) => x.profit !== null)
+      .sort((a, b) => (b.profit ?? 0) - (a.profit ?? 0))
+      .slice(0, 5);
 
     const floatNum = Number(openingFloat) || 0;
     const expectedCash = Math.round((floatNum + cashTotal - cashExpenses) * 100) / 100;
@@ -253,16 +323,30 @@ export default function AdminPage() {
       upiTotal,
       cashTotal,
       cardTotal,
+      aggregatorCount: aggregatorOrders.length,
+      aggregatorGross,
+      aggregatorFees,
+      aggregatorNet: Math.max(0, aggregatorGross - aggregatorFees),
       totalExpenses,
       cashExpenses,
+      supplierPending,
       unpaidTotal: validOrders
         .filter((o) => o.paymentStatus !== 'paid')
         .reduce((s, o) => s + o.total, 0),
       expectedCash,
       cashVariance,
       topItems,
+      topProfitItems,
     };
-  }, [dateFilteredOrders, dateFilteredExpenses, openingFloat, actualDrawerCash]);
+  }, [
+    dateFilteredOrders,
+    dateFilteredExpenses,
+    suppliers,
+    menu,
+    shiftFilter,
+    openingFloat,
+    actualDrawerCash,
+  ]);
 
   const unverifiedCount = useMemo(() => menu.filter((m) => !m.verified).length, [menu]);
 
@@ -422,6 +506,91 @@ export default function AdminPage() {
     }
   }
 
+  async function resetDailyStock() {
+    const res = await fetch('/api/menu', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reset_daily_stock' }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { items: MenuItem[] };
+      setMenu(data.items);
+      broadcastSync('menu');
+      showToast("Reset today's batch stock caps & re-enabled sold-out items");
+    }
+  }
+
+  async function saveSectionSchedule(section: string, from: string, to: string) {
+    const nextSchedules = { ...(settingsForm.sectionSchedules ?? {}) };
+    if (!from.trim() && !to.trim()) {
+      delete nextSchedules[section];
+    } else {
+      nextSchedules[section] = {
+        availableFrom: from.trim() || undefined,
+        availableTo: to.trim() || undefined,
+      };
+    }
+    const res = await fetch('/api/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sectionSchedules: nextSchedules }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { settings: PublicShopSettings };
+      setSettings(data.settings);
+      setSettingsForm(data.settings);
+      broadcastSync('settings');
+      showToast(`Updated service window for ${section}`);
+    }
+  }
+
+  async function createSupplier() {
+    if (!supVendor.trim() || Number(supTotal) <= 0) return;
+    const res = await fetch('/api/suppliers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        vendorName: supVendor,
+        category: supCategory,
+        quantityDesc: supQty || '-',
+        totalAmount: Number(supTotal),
+        paidAmount: Number(supPaid) || 0,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { supplier: SupplierEntry };
+      setSuppliers((prev) => [data.supplier, ...prev]);
+      setSupVendor('');
+      setSupQty('');
+      setSupTotal('');
+      setSupPaid('');
+      showToast(`Logged supplier entry for ${data.supplier.vendorName}`);
+    }
+  }
+
+  async function paySupplier(id: string, balance: number) {
+    if (balance <= 0) return;
+    const res = await fetch('/api/suppliers', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, addPaidAmount: balance }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { supplier: SupplierEntry };
+      setSuppliers((prev) => prev.map((s) => (s.id === id ? data.supplier : s)));
+      showToast(`Settled balance for ${data.supplier.vendorName}`);
+    }
+  }
+
+  async function removeSupplier(id: string) {
+    const res = await fetch(`/api/suppliers?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setSuppliers((prev) => prev.filter((s) => s.id !== id));
+    }
+  }
+
   async function createOrUpdatePromo() {
     if (!promoCodeInput.trim()) return;
     const res = await fetch('/api/promos', {
@@ -524,6 +693,9 @@ export default function AdminPage() {
       if (newPin.trim()) {
         payload.staffPin = newPin.trim();
       }
+      if (newOwnerPin.trim()) {
+        payload.ownerPin = newOwnerPin.trim();
+      }
       const res = await fetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -534,6 +706,7 @@ export default function AdminPage() {
         setSettings(data.settings);
         setSettingsForm(data.settings);
         setNewPin('');
+        setNewOwnerPin('');
         broadcastSync('settings');
         showToast('Saved SPICE KITCHEN settings across Website, Kiosk & POS');
       }
@@ -578,6 +751,18 @@ export default function AdminPage() {
     downloadCsv('spice-kitchen-menu.csv', rows);
   }
 
+  const segmentedCustomers = useMemo(() => {
+    const fourteenDaysMs = 14 * 86400000;
+    return customers.filter((c) => {
+      if (customerSegment === 'regulars') return c.visits >= 5;
+      if (customerSegment === 'freereward') return c.visits - c.rewardsRedeemed * 10 >= 10;
+      if (customerSegment === 'lapsed') {
+        return nowEpochMs > 0 && nowEpochMs - new Date(c.lastVisitAt).getTime() >= fourteenDaysMs;
+      }
+      return true;
+    });
+  }, [customers, customerSegment, nowEpochMs]);
+
   function exportOrdersCsv() {
     const rows = [
       [
@@ -585,14 +770,16 @@ export default function AdminPage() {
         'Order ID',
         'Date',
         'Source',
+        'Cashier',
         'Type',
         'Customer',
         'Phone',
         'Promo',
         'Items',
         'Subtotal',
+        'Parcel Charge',
         'Discount',
-        'Tax',
+        'Aggregator Fee',
         'Total',
         'Status',
         'Payment Status',
@@ -603,6 +790,7 @@ export default function AdminPage() {
         o.id,
         formatDateTime(o.createdAt),
         o.source,
+        o.cashierName ?? '',
         o.orderType,
         o.customerName,
         o.customerPhone ?? '',
@@ -614,8 +802,9 @@ export default function AdminPage() {
           )
           .join(' | '),
         String(o.subtotal),
+        String(o.parcelCharge ?? 0),
         String(o.discount),
-        String(o.taxAmount),
+        String(o.aggregatorFee ?? 0),
         String(o.total),
         o.status,
         o.paymentStatus,
@@ -628,7 +817,7 @@ export default function AdminPage() {
   function exportCustomersCsv() {
     const rows = [
       ['Phone', 'Name', 'Visits', 'Rewards Redeemed', 'Stamps (of 10)', 'Total Spent (₹)', 'Last Visit'],
-      ...customers.map((c) => [
+      ...segmentedCustomers.map((c) => [
         c.phone,
         c.name,
         String(c.visits),
@@ -638,7 +827,7 @@ export default function AdminPage() {
         formatDateTime(c.lastVisitAt),
       ]),
     ];
-    downloadCsv('spice-kitchen-customers-loyalty.csv', rows);
+    downloadCsv(`spice-kitchen-customers-${customerSegment}.csv`, rows);
   }
 
   const qrPosterUrl = originUrl
@@ -649,7 +838,7 @@ export default function AdminPage() {
     <div className="min-h-screen bg-[#FFF8F6]">
       <AppNav shopName={settings.shopName} />
 
-      <PinGate title="Admin Control Panel" requirePin={settings.requirePin}>
+      <PinGate title="Admin Control Panel" requirePin={settings.requirePin} requiredRole="owner">
         <div className="no-print mx-auto max-w-7xl px-4 py-6 sm:px-6">
           {/* Header & Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#F1D8D6] bg-white p-5 shadow-xs">
@@ -826,7 +1015,7 @@ export default function AdminPage() {
                 </div>
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
-                    Expenses &amp; Discounts
+                    Expenses, Khata &amp; Discounts
                   </div>
                   <div className="mt-2 space-y-1 text-xs font-semibold text-[#1B1112]">
                     <div className="flex justify-between">
@@ -836,24 +1025,37 @@ export default function AdminPage() {
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Discounts Given</span>
-                      <span className="font-mono">{formatINR(analytics.totalDiscounts)}</span>
+                      <span>Supplier Balance Due</span>
+                      <span className="font-mono text-amber-800">
+                        {formatINR(analytics.supplierPending)}
+                      </span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Cancelled ({analytics.cancelledCount})</span>
-                      <span className="font-mono">{formatINR(analytics.cancelledValue)}</span>
+                      <span>Discounts ({analytics.cancelledCount} cancelled)</span>
+                      <span className="font-mono">{formatINR(analytics.totalDiscounts)}</span>
                     </div>
                   </div>
                 </div>
                 <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#916E71]">
-                    Unpaid &amp; Loyalty
+                    Swiggy/Zomato Net &amp; Unpaid
                   </div>
-                  <div className="mt-2 font-mono text-3xl font-bold text-[#C30B12]">
-                    {formatINR(analytics.unpaidTotal)}
-                  </div>
-                  <div className="mt-1 text-xs text-[#6B4C4E]">
-                    Pending collection &bull; {customers.length} loyalty guests
+                  <div className="mt-2 space-y-1 text-xs font-semibold text-[#1B1112]">
+                    <div className="flex justify-between">
+                      <span>Agg. Net ({analytics.aggregatorCount})</span>
+                      <span className="font-mono text-emerald-800">
+                        {formatINR(analytics.aggregatorNet)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Unpaid Bills</span>
+                      <span className="font-mono text-[#C30B12]">
+                        {formatINR(analytics.unpaidTotal)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#6B4C4E]">
+                      {customers.length} loyalty guests
+                    </div>
                   </div>
                 </div>
               </div>
@@ -862,7 +1064,7 @@ export default function AdminPage() {
                 {/* Z-Report + Petty Cash Expenses */}
                 <div className="space-y-6 lg:col-span-6">
                   <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="font-display text-xl font-bold text-[#1B1112]">
                         Shift Closing (Z-Report)
                       </h2>
@@ -875,7 +1077,34 @@ export default function AdminPage() {
                       </button>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-2 gap-3">
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[11px] font-bold text-[#6B4C4E]">Shift Window</label>
+                        <select
+                          value={shiftFilter}
+                          onChange={(e) =>
+                            setShiftFilter(e.target.value as 'all' | 'morning' | 'evening')
+                          }
+                          className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-bold"
+                        >
+                          <option value="all">Full Day (All Shifts)</option>
+                          <option value="morning">Morning Shift (6 AM–2 PM)</option>
+                          <option value="evening">Evening Shift (2 PM–11 PM)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-bold text-[#6B4C4E]">Cashier Name</label>
+                        <input
+                          type="text"
+                          value={shiftCashier}
+                          onChange={(e) => setShiftCashier(e.target.value)}
+                          placeholder="e.g. Murugan"
+                          className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-semibold"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-3">
                       <div>
                         <label className="text-[11px] font-bold text-[#6B4C4E]">
                           Opening Cash Float (₹)
@@ -1030,6 +1259,117 @@ export default function AdminPage() {
                       </div>
                     ) : null}
                   </div>
+
+                  {/* Suppliers & Stock-In Credit Ledger */}
+                  <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Truck className="h-5 w-5 text-[#C30B12]" />
+                        <h2 className="font-display text-lg font-bold text-[#1B1112]">
+                          Suppliers &amp; Stock Khata
+                        </h2>
+                      </div>
+                      <span className="rounded-full bg-[#FFF7E8] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#8F2800]">
+                        Due: {formatINR(analytics.supplierPending)}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        value={supVendor}
+                        onChange={(e) => setSupVendor(e.target.value)}
+                        placeholder="Vendor (e.g. Aavin / Bakery)"
+                        className="col-span-6 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs"
+                      />
+                      <select
+                        value={supCategory}
+                        onChange={(e) => setSupCategory(e.target.value)}
+                        className="col-span-6 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-semibold"
+                      >
+                        <option>Milk &amp; Dairy</option>
+                        <option>Bakery &amp; Buns</option>
+                        <option>Samosa &amp; Snacks</option>
+                        <option>Commercial Gas</option>
+                        <option>Tea Powder &amp; Sugar</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={supQty}
+                        onChange={(e) => setSupQty(e.target.value)}
+                        placeholder="Qty (e.g. 20L Milk)"
+                        className="col-span-4 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        value={supTotal}
+                        onChange={(e) => setSupTotal(e.target.value)}
+                        placeholder="Bill ₹"
+                        className="col-span-4 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 font-mono text-xs font-bold"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        value={supPaid}
+                        onChange={(e) => setSupPaid(e.target.value)}
+                        placeholder="Paid ₹"
+                        className="col-span-4 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 font-mono text-xs font-bold"
+                      />
+                    </div>
+                    <div className="mt-2.5 flex justify-end">
+                      <button
+                        onClick={() => void createSupplier()}
+                        className="rounded-xl bg-[#C30B12] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#9B080E]"
+                      >
+                        + Log Supplier Bill
+                      </button>
+                    </div>
+
+                    {suppliers.length > 0 ? (
+                      <div className="mt-3 max-h-44 space-y-1.5 overflow-y-auto">
+                        {suppliers.map((sup) => {
+                          const balance = Math.max(0, sup.totalAmount - sup.paidAmount);
+                          return (
+                            <div
+                              key={sup.id}
+                              className="flex items-center justify-between rounded-xl bg-[#FFF8F6] px-3 py-2 text-xs"
+                            >
+                              <div>
+                                <div className="font-bold text-[#1B1112]">
+                                  {sup.vendorName} ({sup.quantityDesc})
+                                </div>
+                                <div className="text-[10px] text-[#6B4C4E]">
+                                  Bill {formatINR(sup.totalAmount)} &bull; Paid{' '}
+                                  {formatINR(sup.paidAmount)}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {balance > 0 ? (
+                                  <button
+                                    onClick={() => void paySupplier(sup.id, balance)}
+                                    className="rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-900 hover:bg-amber-200"
+                                  >
+                                    Pay {formatINR(balance)}
+                                  </button>
+                                ) : (
+                                  <span className="rounded-lg bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                    Settled
+                                  </span>
+                                )}
+                                <button
+                                  onClick={() => void removeSupplier(sup.id)}
+                                  className="text-stone-400 hover:text-rose-700"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
                 {/* Top Selling & Storage Status */}
@@ -1063,6 +1403,29 @@ export default function AdminPage() {
                       </div>
                     )}
                   </div>
+
+                  {analytics.topProfitItems.length > 0 ? (
+                    <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                      <h2 className="font-display text-lg font-bold text-[#1B1112]">
+                        Top Profit Makers (Revenue &minus; Cost Price)
+                      </h2>
+                      <div className="mt-3 space-y-2">
+                        {analytics.topProfitItems.map((item) => (
+                          <div
+                            key={item.name}
+                            className="flex items-center justify-between rounded-2xl bg-[#FFF8F6] px-4 py-2 text-xs"
+                          >
+                            <span className="font-bold text-[#1B1112]">
+                              {item.name} ({item.qty} sold)
+                            </span>
+                            <span className="font-mono font-bold text-emerald-800">
+                              +{formatINR(item.profit ?? 0)} margin
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5">
                     <div className="flex items-center justify-between">
@@ -1167,6 +1530,59 @@ export default function AdminPage() {
                       >
                         Adjust Prices
                       </button>
+                      <span className="ml-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#6B4C4E]">
+                        <Clock className="h-3 w-3" />
+                        Hours:
+                      </span>
+                      <input
+                        type="time"
+                        value={settingsForm.sectionSchedules?.[menuSection]?.availableFrom ?? ''}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            sectionSchedules: {
+                              ...(settingsForm.sectionSchedules ?? {}),
+                              [menuSection]: {
+                                ...(settingsForm.sectionSchedules?.[menuSection] ?? {}),
+                                availableFrom: e.target.value,
+                              },
+                            },
+                          })
+                        }
+                        className="rounded-lg border border-[#ECCACA] bg-white px-1.5 py-0.5 text-[11px]"
+                        title="Section opening time (IST)"
+                      />
+                      <span className="text-[10px]">–</span>
+                      <input
+                        type="time"
+                        value={settingsForm.sectionSchedules?.[menuSection]?.availableTo ?? ''}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            sectionSchedules: {
+                              ...(settingsForm.sectionSchedules ?? {}),
+                              [menuSection]: {
+                                ...(settingsForm.sectionSchedules?.[menuSection] ?? {}),
+                                availableTo: e.target.value,
+                              },
+                            },
+                          })
+                        }
+                        className="rounded-lg border border-[#ECCACA] bg-white px-1.5 py-0.5 text-[11px]"
+                        title="Section closing time (IST)"
+                      />
+                      <button
+                        onClick={() =>
+                          void saveSectionSchedule(
+                            menuSection,
+                            settingsForm.sectionSchedules?.[menuSection]?.availableFrom ?? '',
+                            settingsForm.sectionSchedules?.[menuSection]?.availableTo ?? ''
+                          )
+                        }
+                        className="rounded-lg bg-[#1B1112] px-2 py-1 text-[10px] font-bold text-white"
+                      >
+                        Set Hours
+                      </button>
                     </div>
                   ) : null}
 
@@ -1194,7 +1610,15 @@ export default function AdminPage() {
                   </button>
                 </div>
 
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => void resetDailyStock()}
+                    className="flex items-center gap-1.5 rounded-xl border border-[#F7941D] bg-[#FFF7E8] px-3 py-2 text-xs font-bold text-[#8F2800] hover:bg-[#FFEBD2]"
+                    title="Reset daily batch caps back to full"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Reset Batch Stock
+                  </button>
                   <button
                     onClick={exportMenuCsv}
                     className="flex items-center gap-1.5 rounded-xl border border-[#ECCACA] bg-white px-3.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF8F6]"
@@ -1242,7 +1666,12 @@ export default function AdminPage() {
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">
                             <DietaryDot dietary={item.dietary} />
-                            <span className="font-bold text-[#1B1112]">{item.name}</span>
+                            <div>
+                              <span className="font-bold text-[#1B1112]">{item.name}</span>
+                              {item.nameTa ? (
+                                <div className="text-[11px] text-[#6B4C4E]">{item.nameTa}</div>
+                              ) : null}
+                            </div>
                             {item.featured ? (
                               <Star className="h-3.5 w-3.5 fill-[#FAC50F] text-[#F7941D]" />
                             ) : null}
@@ -1250,21 +1679,33 @@ export default function AdminPage() {
                         </td>
                         <td className="px-4 py-3 text-[#5C3A3D]">{item.section}</td>
                         <td className="px-4 py-3 font-mono font-bold text-[#C30B12]">
-                          {formatINR(item.price)}
+                          <div>{formatINR(item.price)}</div>
+                          {item.costPrice !== null && item.costPrice !== undefined ? (
+                            <div className="text-[10px] font-normal text-emerald-700">
+                              Cost {formatINR(item.costPrice)}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3">
-                          <button
-                            onClick={() =>
-                              void quickPatchMenuItem(item.id, { available: !item.available })
-                            }
-                            className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                              item.available
-                                ? 'bg-emerald-100 text-emerald-900'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {item.available ? 'In Stock' : 'Sold Out'}
-                          </button>
+                          <div className="flex flex-col items-start gap-1">
+                            <button
+                              onClick={() =>
+                                void quickPatchMenuItem(item.id, { available: !item.available })
+                              }
+                              className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                                item.available
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {item.available ? 'In Stock' : 'Sold Out'}
+                            </button>
+                            {item.dailyStock && item.dailyStock > 0 ? (
+                              <span className="font-mono text-[10px] text-[#8F2800]">
+                                Batch: {item.remainingStock ?? item.dailyStock}/{item.dailyStock}
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           {!item.verified ? (
@@ -1507,6 +1948,31 @@ export default function AdminPage() {
                   </button>
                 </div>
 
+                {/* 1-Click Chennai / Pammal Campaign Presets */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-bold text-[#6B4C4E]">Chennai Presets:</span>
+                  {[
+                    { code: 'RAINYCHAI', type: 'flat' as const, val: 10, min: 60 },
+                    { code: 'PAMMAL10', type: 'percent' as const, val: 10, min: 100 },
+                    { code: 'EVENINGCHAAT', type: 'flat' as const, val: 15, min: 120 },
+                    { code: 'COMEBACK15', type: 'percent' as const, val: 15, min: 150 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.code}
+                      type="button"
+                      onClick={() => {
+                        setPromoCodeInput(preset.code);
+                        setPromoType(preset.type);
+                        setPromoValue(String(preset.val));
+                        setPromoMinOrder(String(preset.min));
+                      }}
+                      className="rounded-lg border border-[#F7941D]/50 bg-[#FFF7E8] px-2.5 py-1 font-mono font-bold text-[#8F2800] hover:bg-[#FFEBD2]"
+                    >
+                      + {preset.code}
+                    </button>
+                  ))}
+                </div>
+
                 {promos.length > 0 ? (
                   <div className="mt-4 overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -1562,23 +2028,42 @@ export default function AdminPage() {
                 ) : null}
               </div>
 
-              {/* Customer Loyalty List */}
+              {/* Customer Loyalty List & WhatsApp Segments */}
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#F1D8D6] bg-white p-5">
                   <div>
                     <h2 className="font-display text-xl font-bold text-[#1B1112]">
-                      Customer Loyalty &amp; WhatsApp List
+                      Customer Loyalty &amp; WhatsApp Segments
                     </h2>
-                    <p className="text-xs text-[#6B4C4E]">
-                      10th Masala/Spl. Tea Free reward tracking.
-                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['all', 'All Guests'],
+                          ['regulars', 'Chai Regulars (5+)'],
+                          ['freereward', 'Free Chai Ready (10+)'],
+                          ['lapsed', 'Win-Back (14+ Days)'],
+                        ] as const
+                      ).map(([seg, label]) => (
+                        <button
+                          key={seg}
+                          onClick={() => setCustomerSegment(seg)}
+                          className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                            customerSegment === seg
+                              ? 'bg-[#C30B12] text-white'
+                              : 'bg-[#FFF8F6] text-[#5C3A3D] hover:bg-[#FFF1EE]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <button
                     onClick={exportCustomersCsv}
                     className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
                   >
                     <Download className="h-4 w-4" />
-                    Export Customers CSV
+                    Export Segment CSV ({segmentedCustomers.length})
                   </button>
                 </div>
 
@@ -1592,38 +2077,57 @@ export default function AdminPage() {
                         <th className="px-4 py-3">Redeemed</th>
                         <th className="px-4 py-3">Total Spent</th>
                         <th className="px-4 py-3">Last Visit</th>
+                        <th className="px-4 py-3 text-right">WhatsApp</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#F9E4E2]">
-                      {customers.length === 0 ? (
+                      {segmentedCustomers.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-4 py-10 text-center text-[#6B4C4E]">
-                            No loyalty numbers captured yet.
+                          <td colSpan={7} className="px-4 py-10 text-center text-[#6B4C4E]">
+                            No loyalty numbers match this segment yet.
                           </td>
                         </tr>
                       ) : (
-                        customers.map((c) => (
-                          <tr key={c.phone} className="hover:bg-[#FFF8F6]/50">
-                            <td className="px-4 py-3 font-mono font-bold text-[#1B1112]">
-                              {c.phone}
-                            </td>
-                            <td className="px-4 py-3 font-semibold text-[#1B1112]">{c.name}</td>
-                            <td className="px-4 py-3">
-                              <span className="rounded-lg bg-[#FFEBD2] px-2.5 py-1 font-mono font-bold text-[#8F2800]">
-                                {c.visits} visits ({c.visits % 10}/10 stamps)
-                              </span>
-                            </td>
-                            <td className="px-4 py-3 font-mono font-bold">
-                              {c.rewardsRedeemed} free teas
-                            </td>
-                            <td className="px-4 py-3 font-mono font-bold text-[#C30B12]">
-                              {formatINR(c.totalSpent)}
-                            </td>
-                            <td className="px-4 py-3 text-[#6B4C4E]">
-                              {formatDateTime(c.lastVisitAt)}
-                            </td>
-                          </tr>
-                        ))
+                        segmentedCustomers.map((c) => {
+                          const waNum = normalizeWhatsappDigits(c.phone);
+                          const msg =
+                            customerSegment === 'freereward'
+                              ? `Vanakkam ${c.name}! Your FREE 10th Chai reward at ${settings.shopName} (Pozhichalur Main Rd, Pammal) is ready to claim today!`
+                              : `Vanakkam ${c.name}! Hot Masala Chai & Mumbai Chaats await at ${settings.shopName}, Pammal. Use code PAMMAL10 for 10% off today!`;
+                          return (
+                            <tr key={c.phone} className="hover:bg-[#FFF8F6]/50">
+                              <td className="px-4 py-3 font-mono font-bold text-[#1B1112]">
+                                {c.phone}
+                              </td>
+                              <td className="px-4 py-3 font-semibold text-[#1B1112]">{c.name}</td>
+                              <td className="px-4 py-3">
+                                <span className="rounded-lg bg-[#FFEBD2] px-2.5 py-1 font-mono font-bold text-[#8F2800]">
+                                  {c.visits} visits ({c.visits % 10}/10 stamps)
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 font-mono font-bold">
+                                {c.rewardsRedeemed} free teas
+                              </td>
+                              <td className="px-4 py-3 font-mono font-bold text-[#C30B12]">
+                                {formatINR(c.totalSpent)}
+                              </td>
+                              <td className="px-4 py-3 text-[#6B4C4E]">
+                                {formatDateTime(c.lastVisitAt)}
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <a
+                                  href={`https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-200"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                  Message
+                                </a>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -1653,11 +2157,20 @@ export default function AdminPage() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-[#6B4C4E]">Phone</label>
+                    <label className="text-xs font-bold text-[#6B4C4E]">
+                      WhatsApp &amp; Phone Number
+                    </label>
                     <input
                       type="text"
-                      value={settingsForm.phone}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, phone: e.target.value })}
+                      value={settingsForm.whatsappNumber}
+                      onChange={(e) =>
+                        setSettingsForm({
+                          ...settingsForm,
+                          whatsappNumber: e.target.value,
+                          phone: e.target.value,
+                        })
+                      }
+                      placeholder="+91 99588 24308"
                       className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#C30B12]"
                     />
                   </div>
@@ -1689,53 +2202,43 @@ export default function AdminPage() {
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="text-xs font-bold text-[#6B4C4E]">Address</label>
-                    <input
-                      type="text"
+                    <label className="text-xs font-bold text-[#6B4C4E]">Pammal Shop Address</label>
+                    <textarea
+                      rows={2}
                       value={settingsForm.address}
                       onChange={(e) =>
                         setSettingsForm({ ...settingsForm, address: e.target.value })
                       }
-                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#C30B12]"
+                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs outline-none focus:border-[#C30B12]"
                     />
                   </div>
-                  <div>
-                    <label className="text-xs font-bold text-[#6B4C4E]">Opening Hours</label>
-                    <input
-                      type="text"
-                      value={settingsForm.openHours}
-                      onChange={(e) =>
-                        setSettingsForm({ ...settingsForm, openHours: e.target.value })
-                      }
-                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#C30B12]"
-                    />
+                  <div className="space-y-2">
+                    <div>
+                      <label className="text-xs font-bold text-[#6B4C4E]">Landmark</label>
+                      <input
+                        type="text"
+                        value={settingsForm.landmark ?? ''}
+                        onChange={(e) =>
+                          setSettingsForm({ ...settingsForm, landmark: e.target.value })
+                        }
+                        className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs outline-none focus:border-[#C30B12]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-[#6B4C4E]">Opening Hours</label>
+                      <input
+                        type="text"
+                        value={settingsForm.openHours}
+                        onChange={(e) =>
+                          setSettingsForm({ ...settingsForm, openHours: e.target.value })
+                        }
+                        className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs outline-none focus:border-[#C30B12]"
+                      />
+                    </div>
                   </div>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-3">
-                  <div>
-                    <label className="text-xs font-bold text-[#6B4C4E]">GST Rate (%)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={28}
-                      step={0.5}
-                      value={settingsForm.gstRate}
-                      onChange={(e) =>
-                        setSettingsForm({ ...settingsForm, gstRate: Number(e.target.value) || 0 })
-                      }
-                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 font-mono text-sm outline-none focus:border-[#C30B12]"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-[#6B4C4E]">GSTIN (Optional)</label>
-                    <input
-                      type="text"
-                      value={settingsForm.gstin}
-                      onChange={(e) => setSettingsForm({ ...settingsForm, gstin: e.target.value })}
-                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 font-mono text-sm outline-none focus:border-[#C30B12]"
-                    />
-                  </div>
                   <div>
                     <label className="text-xs font-bold text-[#6B4C4E]">UPI ID (Dynamic QR)</label>
                     <input
@@ -1745,21 +2248,159 @@ export default function AdminPage() {
                       className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#C30B12]"
                     />
                   </div>
+                  <div>
+                    <label className="text-xs font-bold text-[#6B4C4E]">
+                      FSSAI Lic No. (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.fssaiNumber ?? ''}
+                      onChange={(e) =>
+                        setSettingsForm({ ...settingsForm, fssaiNumber: e.target.value })
+                      }
+                      placeholder="14-digit FSSAI"
+                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 font-mono text-xs outline-none focus:border-[#C30B12]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-[#6B4C4E]">
+                      Swiggy/Zomato Comm. (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={settingsForm.aggregatorCommissionPct ?? 24}
+                      onChange={(e) =>
+                        setSettingsForm({
+                          ...settingsForm,
+                          aggregatorCommissionPct: Number(e.target.value) || 0,
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 font-mono text-sm outline-none focus:border-[#C30B12]"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-[#6B4C4E]">
-                    Google Review URL (Prints QR on Bills &amp; /track page)
-                  </label>
-                  <input
-                    type="url"
-                    value={settingsForm.googleReviewUrl}
-                    onChange={(e) =>
-                      setSettingsForm({ ...settingsForm, googleReviewUrl: e.target.value })
-                    }
-                    placeholder="https://g.page/r/..."
-                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-xs outline-none focus:border-[#C30B12]"
-                  />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="text-xs font-bold text-[#6B4C4E]">
+                      Google Maps Directions URL
+                    </label>
+                    <input
+                      type="url"
+                      value={settingsForm.googleMapsUrl ?? ''}
+                      onChange={(e) =>
+                        setSettingsForm({ ...settingsForm, googleMapsUrl: e.target.value })
+                      }
+                      placeholder="https://maps.google.com/?q=..."
+                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-xs outline-none focus:border-[#C30B12]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-[#6B4C4E]">
+                      Google Review URL (QR on Bills &amp; /track)
+                    </label>
+                    <input
+                      type="url"
+                      value={settingsForm.googleReviewUrl}
+                      onChange={(e) =>
+                        setSettingsForm({ ...settingsForm, googleReviewUrl: e.target.value })
+                      }
+                      placeholder="https://g.page/r/..."
+                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-xs outline-none focus:border-[#C30B12]"
+                    />
+                  </div>
+                </div>
+
+                {/* Parcel Charge & Thermal Printer Settings */}
+                <div className="grid gap-4 rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] p-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="flex items-center justify-between text-xs font-bold text-[#1B1112]">
+                      <span>Parcel / Takeaway Packing Fee</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settingsForm.parcelChargeEnabled)}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            parcelChargeEnabled: e.target.checked,
+                          })
+                        }
+                        className="h-4 w-4 accent-[#C30B12]"
+                      />
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={settingsForm.parcelChargePerOrder ?? 10}
+                      onChange={(e) =>
+                        setSettingsForm({
+                          ...settingsForm,
+                          parcelChargePerOrder: Number(e.target.value) || 0,
+                        })
+                      }
+                      placeholder="₹ per Takeaway order"
+                      className="w-full rounded-xl border border-[#ECCACA] bg-white px-3 py-2 font-mono text-xs font-bold"
+                    />
+                    <label className="flex items-center justify-between pt-1 text-xs font-semibold text-[#5C3A3D]">
+                      <span>Include Tamil Footer on Receipts</span>
+                      <input
+                        type="checkbox"
+                        checked={settingsForm.tamilReceipts ?? true}
+                        onChange={(e) =>
+                          setSettingsForm({ ...settingsForm, tamilReceipts: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-[#C30B12]"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-[#1B1112]">Thermal Printer Setup</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={settingsForm.paperWidth ?? '58mm'}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            paperWidth: e.target.value as '58mm' | '80mm',
+                          })
+                        }
+                        className="rounded-xl border border-[#ECCACA] bg-white px-2.5 py-2 text-xs font-bold"
+                      >
+                        <option value="58mm">58mm Roll</option>
+                        <option value="80mm">80mm Roll</option>
+                      </select>
+                      <select
+                        value={settingsForm.receiptCopies ?? 1}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            receiptCopies: Number(e.target.value) === 2 ? 2 : 1,
+                          })
+                        }
+                        className="rounded-xl border border-[#ECCACA] bg-white px-2.5 py-2 text-xs font-bold"
+                      >
+                        <option value={1}>1 Copy</option>
+                        <option value={2}>2 Copies</option>
+                      </select>
+                    </div>
+                    <label className="flex items-center justify-between pt-1 text-xs font-semibold text-[#5C3A3D]">
+                      <span>Auto-Open KOT on Kiosk Order</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settingsForm.autoPrintKotOnKioskOrder)}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            autoPrintKotOnKioskOrder: e.target.checked,
+                          })
+                        }
+                        className="h-4 w-4 accent-[#C30B12]"
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 {/* Printable Table / Counter QR Poster Generator */}
@@ -1837,9 +2478,25 @@ export default function AdminPage() {
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-[#6B4C4E]">
-                      Announcement Script ({'{token}'}, {'{orderId}'}, {'{customerName}'})
-                    </label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-[#6B4C4E]">
+                        Announcement Script ({'{token}'}, {'{orderId}'}, {'{customerName}'})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            voiceLocale: 'ta-IN',
+                            voiceTemplate:
+                              'டோக்கன் {token} {customerName} அவர்களுக்கு ரெடி! கவுண்டரில் வாங்கிக்கொள்ளுங்கள். நன்றி!',
+                          })
+                        }
+                        className="text-[11px] font-bold text-[#C30B12] underline"
+                      >
+                        Use Tamil Preset
+                      </button>
+                    </div>
                     <textarea
                       rows={3}
                       value={settingsForm.voiceTemplate}
@@ -1905,18 +2562,33 @@ export default function AdminPage() {
                     />
                   </div>
 
-                  <div>
-                    <label className="text-xs font-bold text-[#6B4C4E]">
-                      Change Staff PIN (leave blank to keep current)
-                    </label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      value={newPin}
-                      onChange={(e) => setNewPin(e.target.value)}
-                      placeholder="New 4-digit PIN"
-                      className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#C30B12]"
-                    />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="text-xs font-bold text-[#6B4C4E]">
+                        Cashier Staff PIN (POS)
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        value={newPin}
+                        onChange={(e) => setNewPin(e.target.value)}
+                        placeholder="Keep current (def 1234)"
+                        className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs outline-none focus:border-[#C30B12]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-[#6B4C4E]">
+                        Owner Admin PIN (Admin)
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        value={newOwnerPin}
+                        onChange={(e) => setNewOwnerPin(e.target.value)}
+                        placeholder="Keep current (def 4321)"
+                        className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs outline-none focus:border-[#C30B12]"
+                      />
+                    </div>
                   </div>
 
                   <button
@@ -1935,13 +2607,18 @@ export default function AdminPage() {
       </PinGate>
 
       {/* Dedicated Print-Only Output for Z-Report & QR Poster */}
-      <div className="print-only-receipt hidden">
+      <div className="print-only-receipt hidden" data-paper={settings.paperWidth ?? '58mm'}>
         {printArtifact === 'zreport' ? (
           <div className="space-y-2 font-mono text-[11px] leading-relaxed">
             <div className="text-center">
               <div className="text-base font-bold">{settings.shopName}</div>
               <div className="font-bold">SHIFT CLOSING Z-REPORT</div>
-              <div className="text-[10px]">Period: {datePreset.toUpperCase()}</div>
+              <div className="text-[10px]">
+                Period: {datePreset.toUpperCase()} &bull; Shift: {shiftFilter.toUpperCase()}
+              </div>
+              {shiftCashier ? (
+                <div className="text-[10px]">Cashier: {shiftCashier}</div>
+              ) : null}
             </div>
             <div className="border-t border-dashed border-black pt-2">
               <div className="flex justify-between">
@@ -2026,34 +2703,31 @@ export default function AdminPage() {
             </div>
 
             <div className="mt-4 space-y-3.5">
-              <div>
-                <label className="text-xs font-bold text-[#6B4C4E]">Item Name</label>
-                <input
-                  type="text"
-                  value={editingItem.name ?? ''}
-                  onChange={(e) => setEditingItem({ ...editingItem, name: e.target.value })}
-                  className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#C30B12]"
-                />
-              </div>
-
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-[#6B4C4E]">Section</label>
+                  <label className="text-xs font-bold text-[#6B4C4E]">Item Name (EN)</label>
                   <input
                     type="text"
-                    list="spice-sections"
-                    value={editingItem.section ?? ''}
-                    onChange={(e) => setEditingItem({ ...editingItem, section: e.target.value })}
-                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#C30B12]"
+                    value={editingItem.name ?? ''}
+                    onChange={(e) => setEditingItem({ ...editingItem, name: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-sm outline-none focus:border-[#C30B12]"
                   />
-                  <datalist id="spice-sections">
-                    {sections.map((s) => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-[#6B4C4E]">Price (₹)</label>
+                  <label className="text-xs font-bold text-[#6B4C4E]">Tamil Name (தமிழ்)</label>
+                  <input
+                    type="text"
+                    value={editingItem.nameTa ?? ''}
+                    onChange={(e) => setEditingItem({ ...editingItem, nameTa: e.target.value })}
+                    placeholder="e.g. மசாலா டீ"
+                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-sm outline-none focus:border-[#C30B12]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="text-xs font-bold text-[#6B4C4E]">Selling Price (₹)</label>
                   <input
                     type="number"
                     min={0}
@@ -2061,9 +2735,57 @@ export default function AdminPage() {
                     onChange={(e) =>
                       setEditingItem({ ...editingItem, price: Number(e.target.value) || 0 })
                     }
-                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 font-mono text-sm font-bold outline-none focus:border-[#C30B12]"
+                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm font-bold outline-none focus:border-[#C30B12]"
                   />
                 </div>
+                <div>
+                  <label className="text-xs font-bold text-[#6B4C4E]">Cost Price (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingItem.costPrice ?? ''}
+                    onChange={(e) =>
+                      setEditingItem({
+                        ...editingItem,
+                        costPrice: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                    placeholder="Optional"
+                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm outline-none focus:border-[#C30B12]"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#6B4C4E]">Daily Batch Cap</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingItem.dailyStock ?? ''}
+                    onChange={(e) =>
+                      setEditingItem({
+                        ...editingItem,
+                        dailyStock: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                    placeholder="Unlimited"
+                    className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-sm outline-none focus:border-[#C30B12]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-[#6B4C4E]">Section</label>
+                <input
+                  type="text"
+                  list="spice-sections"
+                  value={editingItem.section ?? ''}
+                  onChange={(e) => setEditingItem({ ...editingItem, section: e.target.value })}
+                  className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-sm outline-none focus:border-[#C30B12]"
+                />
+                <datalist id="spice-sections">
+                  {sections.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

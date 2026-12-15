@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Printer, X } from 'lucide-react';
+import { MessageCircle, Printer, X } from 'lucide-react';
 import { formatDateTime, formatINR, type PublicShopSettings } from '@/lib/client-api';
+import { buildWhatsappBillUrl } from '@/lib/translations';
 import type { Order } from '@/lib/types';
 import { buildUpiUri, QrCodeBox } from './QrCodeBox';
 
@@ -18,6 +19,10 @@ export function ThermalReceiptModal({
   onClose: () => void;
 }) {
   const [mode, setMode] = useState<'bill' | 'kot'>(initialMode);
+  const paperWidth = settings.paperWidth === '80mm' ? '80mm' : '58mm';
+  const copies = settings.receiptCopies === 2 ? 2 : 1;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const whatsappBillUrl = buildWhatsappBillUrl(order, settings, origin);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
@@ -25,10 +30,10 @@ export function ThermalReceiptModal({
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
           <div>
             <h3 className="font-bold text-stone-900">
-              {mode === 'kot' ? 'Kitchen Order Ticket (KOT)' : 'Tax Invoice / Customer Bill'}
+              {mode === 'kot' ? 'Kitchen Order Ticket (KOT)' : 'Customer Order Bill'}
             </h3>
             <p className="text-xs text-stone-500">
-              Token #{order.tokenNumber} ({order.id}) &bull; 58mm/80mm Print
+              Token #{order.tokenNumber} ({order.id}) &bull; {paperWidth} Thermal
             </p>
           </div>
           <button
@@ -65,7 +70,11 @@ export function ThermalReceiptModal({
         </div>
 
         <div className="overflow-y-auto bg-stone-100 p-5">
-          <div className="mx-auto w-[300px] rounded-xl border border-stone-200 bg-white p-5 font-mono text-xs text-stone-900 shadow-sm">
+          <div
+            className={`mx-auto rounded-xl border border-stone-200 bg-white p-4 font-mono text-xs text-stone-900 shadow-sm ${
+              paperWidth === '58mm' ? 'w-[248px]' : 'w-[300px]'
+            }`}
+          >
             {mode === 'kot' ? (
               <KotContent order={order} settings={settings} />
             ) : (
@@ -74,29 +83,50 @@ export function ThermalReceiptModal({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-stone-200 bg-stone-50 px-5 py-3.5">
-          <button
-            onClick={onClose}
-            className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-100"
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 bg-stone-50 px-5 py-3.5">
+          <a
+            href={whatsappBillUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
           >
-            Close
-          </button>
-          <button
-            onClick={() => window.print()}
-            className="flex items-center gap-2 rounded-xl bg-[#C30B12] px-4 py-2 text-sm font-semibold text-white hover:bg-[#9B080E]"
-          >
-            <Printer className="h-4 w-4 text-[#FAC50F]" />
-            Print {mode === 'kot' ? 'KOT' : 'Receipt'}
-          </button>
+            <MessageCircle className="h-4 w-4" />
+            Send Bill on WhatsApp
+          </a>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              className="rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+            >
+              Close
+            </button>
+            <button
+              onClick={() => window.print()}
+              className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-semibold text-white hover:bg-[#9B080E]"
+            >
+              <Printer className="h-4 w-4 text-[#FAC50F]" />
+              Print {mode === 'kot' ? 'KOT' : copies === 2 ? '2 Copies' : 'Bill'}
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Hidden on screen, visible only when window.print() runs */}
-      <div className="print-only-receipt hidden">
+      <div className="print-only-receipt hidden" data-paper={paperWidth}>
         {mode === 'kot' ? (
           <KotContent order={order} settings={settings} />
         ) : (
-          <ReceiptContent order={order} settings={settings} />
+          <>
+            <ReceiptContent order={order} settings={settings} />
+            {copies === 2 ? (
+              <div className="print-copy-break">
+                <div className="mb-1 text-center text-[10px] font-bold uppercase">
+                  --- Counter Copy ---
+                </div>
+                <ReceiptContent order={order} settings={settings} />
+              </div>
+            ) : null}
+          </>
         )}
       </div>
     </div>
@@ -186,9 +216,11 @@ function ReceiptContent({
       <div className="text-center">
         <div className="text-base font-bold tracking-wide">{settings.shopName}</div>
         <div className="text-[10px] text-stone-600">{settings.address}</div>
-        <div className="text-[10px] text-stone-600">Ph: {settings.phone}</div>
-        {settings.gstin ? (
-          <div className="text-[10px] text-stone-600">GSTIN: {settings.gstin}</div>
+        <div className="text-[10px] text-stone-600">
+          Ph / WhatsApp: {settings.whatsappNumber || settings.phone}
+        </div>
+        {settings.fssaiNumber ? (
+          <div className="text-[10px] text-stone-600">FSSAI Lic: {settings.fssaiNumber}</div>
         ) : null}
       </div>
 
@@ -282,6 +314,12 @@ function ReceiptContent({
           <span>Subtotal</span>
           <span>{formatINR(order.subtotal)}</span>
         </div>
+        {(order.parcelCharge ?? 0) > 0 ? (
+          <div className="flex justify-between">
+            <span>Parcel Packing</span>
+            <span>{formatINR(order.parcelCharge ?? 0)}</span>
+          </div>
+        ) : null}
         {order.promoCode && (order.promoDiscount ?? 0) > 0 ? (
           <div className="flex justify-between">
             <span>Promo ({order.promoCode})</span>
@@ -298,12 +336,6 @@ function ReceiptContent({
           <div className="flex justify-between">
             <span>Total Discount</span>
             <span>-{formatINR(order.discount)}</span>
-          </div>
-        ) : null}
-        {order.taxRate > 0 ? (
-          <div className="flex justify-between">
-            <span>GST ({order.taxRate}%)</span>
-            <span>{formatINR(order.taxAmount)}</span>
           </div>
         ) : null}
         <div className="flex justify-between border-t border-dashed border-stone-400 pt-1 text-sm font-bold">
@@ -327,7 +359,10 @@ function ReceiptContent({
       ) : null}
 
       <div className="pt-1 text-center text-[10px] text-stone-600">
-        Thank you for visiting {settings.shopName}!
+        <div>Thank you for visiting {settings.shopName}!</div>
+        {settings.tamilReceipts ? (
+          <div className="mt-0.5 font-semibold">நன்றி! மீண்டும் வருக &bull; டோக்கன் #{order.tokenNumber}</div>
+        ) : null}
       </div>
     </div>
   );

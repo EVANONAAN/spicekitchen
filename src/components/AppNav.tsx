@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Coffee, LayoutDashboard, ReceiptText, Store, Tablet } from 'lucide-react';
+import { LanguageToggle } from './LanguageToggle';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Website', icon: Store },
@@ -36,25 +37,28 @@ export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
           </div>
         </Link>
 
-        <nav className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3]">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-            const active = pathname === href;
-            return (
-              <Link
-                key={href}
-                href={href}
-                className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
-                  active
-                    ? 'bg-[#C30B12] text-white shadow-sm'
-                    : 'text-[#5C3A3D] hover:bg-white hover:text-[#C30B12]'
-                }`}
-              >
-                <Icon className={`h-4 w-4 ${active ? 'text-[#FAC50F]' : ''}`} />
-                <span>{label}</span>
-              </Link>
-            );
-          })}
-        </nav>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <nav className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3]">
+            {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+              const active = pathname === href;
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                    active
+                      ? 'bg-[#C30B12] text-white shadow-sm'
+                      : 'text-[#5C3A3D] hover:bg-white hover:text-[#C30B12]'
+                  }`}
+                >
+                  <Icon className={`h-4 w-4 ${active ? 'text-[#FAC50F]' : ''}`} />
+                  <span>{label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+          <LanguageToggle />
+        </div>
       </div>
     </header>
   );
