@@ -117,19 +117,29 @@ async function ensurePgSchema(): Promise<void> {
     const menuCount = Number(menuCountRows[0]?.count ?? 0);
     if (menuCount === 0) {
       const seed = createSeedMenu();
-      for (const item of seed) {
-        await sql`
-          INSERT INTO sk_menu_items (
-            id, section, name, price, dietary, is_addon,
-            available, featured, verification_note, verified, sort_order
-          ) VALUES (
-            ${item.id}, ${item.section}, ${item.name}, ${item.price},
-            ${item.dietary}, ${item.isAddon}, ${item.available},
-            ${item.featured}, ${item.verificationNote}, ${item.verified}, ${item.sortOrder}
-          )
-          ON CONFLICT (id) DO NOTHING
-        `;
-      }
+      await sql`
+        INSERT INTO sk_menu_items (
+          id, section, name, price, dietary, is_addon,
+          available, featured, verification_note, verified, sort_order
+        )
+        SELECT
+          id, section, name, price, dietary, "isAddon",
+          available, featured, "verificationNote", verified, "sortOrder"
+        FROM jsonb_to_recordset(${JSON.stringify(seed)}::jsonb) AS x(
+          id TEXT,
+          section TEXT,
+          name TEXT,
+          price INTEGER,
+          dietary TEXT,
+          "isAddon" BOOLEAN,
+          available BOOLEAN,
+          featured BOOLEAN,
+          "verificationNote" TEXT,
+          verified BOOLEAN,
+          "sortOrder" INTEGER
+        )
+        ON CONFLICT (id) DO NOTHING
+      `;
     }
   })().catch((err) => {
     _pgInitPromise = null;
@@ -635,19 +645,29 @@ export async function resetDemoMenu(): Promise<MenuItem[]> {
   if (getDatabaseUrl()) {
     await ensurePgSchema();
     const sql = getSql();
-    for (const item of seed) {
-      await sql`
-        INSERT INTO sk_menu_items (
-          id, section, name, price, dietary, is_addon,
-          available, featured, verification_note, verified, sort_order
-        ) VALUES (
-          ${item.id}, ${item.section}, ${item.name}, ${item.price},
-          ${item.dietary}, ${item.isAddon}, ${item.available},
-          ${item.featured}, ${item.verificationNote}, ${item.verified}, ${item.sortOrder}
-        )
-        ON CONFLICT (id) DO NOTHING
-      `;
-    }
+    await sql`
+      INSERT INTO sk_menu_items (
+        id, section, name, price, dietary, is_addon,
+        available, featured, verification_note, verified, sort_order
+      )
+      SELECT
+        id, section, name, price, dietary, "isAddon",
+        available, featured, "verificationNote", verified, "sortOrder"
+      FROM jsonb_to_recordset(${JSON.stringify(seed)}::jsonb) AS x(
+        id TEXT,
+        section TEXT,
+        name TEXT,
+        price INTEGER,
+        dietary TEXT,
+        "isAddon" BOOLEAN,
+        available BOOLEAN,
+        featured BOOLEAN,
+        "verificationNote" TEXT,
+        verified BOOLEAN,
+        "sortOrder" INTEGER
+      )
+      ON CONFLICT (id) DO NOTHING
+    `;
     return listMenuItems();
   }
 

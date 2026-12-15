@@ -60,28 +60,30 @@ export function formatTimeOnly(iso: string): string {
 }
 
 export async function fetchMenu(): Promise<MenuItem[]> {
-  const res = await fetch('/api/menu', { cache: 'no-store' });
+  const res = await fetch(`/api/menu?_t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to load menu');
   const data = (await res.json()) as { items: MenuItem[] };
   return data.items;
 }
 
 export async function fetchOrders(limit = 200): Promise<Order[]> {
-  const res = await fetch(`/api/orders?limit=${limit}`, { cache: 'no-store' });
+  const res = await fetch(`/api/orders?limit=${limit}&_t=${Date.now()}`, {
+    cache: 'no-store',
+  });
   if (!res.ok) throw new Error('Failed to load orders');
   const data = (await res.json()) as { orders: Order[] };
   return data.orders;
 }
 
 export async function fetchSettings(): Promise<PublicShopSettings> {
-  const res = await fetch('/api/settings', { cache: 'no-store' });
+  const res = await fetch(`/api/settings?_t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to load settings');
   const data = (await res.json()) as { settings: PublicShopSettings };
   return data.settings;
 }
 
 export async function fetchHealth(): Promise<StoreHealth> {
-  const res = await fetch('/api/health', { cache: 'no-store' });
+  const res = await fetch(`/api/health?_t=${Date.now()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to load health');
   return (await res.json()) as StoreHealth;
 }

@@ -52,6 +52,8 @@ export default function PosPage() {
   const [queueFilter, setQueueFilter] = useState<'active' | 'ready' | 'completed' | 'all'>('active');
   const [kitchenDingEnabled, setKitchenDingEnabled] = useState(true);
   const knownPendingIdsRef = useRef<Set<string> | null>(null);
+  const pollSeqRef = useRef(0);
+  const inFlightOrdersRef = useRef(false);
 
   // Billing settlement modal for an existing order
   const [settlingOrder, setSettlingOrder] = useState<Order | null>(null);
@@ -70,16 +72,14 @@ export default function PosPage() {
   const [posNote, setPosNote] = useState('');
   const [creatingBill, setCreatingBill] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadOrdersOnly = useCallback(async () => {
+    if (inFlightOrdersRef.current) return;
+    inFlightOrdersRef.current = true;
+    const mySeq = ++pollSeqRef.current;
     try {
-      const [menuRes, ordersRes, settingsRes] = await Promise.all([
-        fetchMenu(),
-        fetchOrders(250),
-        fetchSettings(),
-      ]);
-      setMenu(menuRes);
+      const ordersRes = await fetchOrders(250);
+      if (mySeq !== pollSeqRef.current) return;
       setOrders(ordersRes);
-      setSettings(settingsRes);
 
       if (knownPendingIdsRef.current === null) {
         knownPendingIdsRef.current = new Set(ordersRes.map((o) => o.id));
@@ -100,26 +100,39 @@ export default function PosPage() {
     } catch {
       // Retry on next cycle
     } finally {
+      inFlightOrdersRef.current = false;
       setLoading(false);
     }
   }, [kitchenDingEnabled]);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [menuRes, settingsRes] = await Promise.all([fetchMenu(), fetchSettings()]);
+      setMenu(menuRes);
+      setSettings(settingsRes);
+    } catch {
+      // Keep existing state
+    }
+    await loadOrdersOnly();
+  }, [loadOrdersOnly]);
 
   useEffect(() => {
     const initTimer = setTimeout(() => {
       void loadAll();
     }, 0);
     const timer = setInterval(() => {
-      void loadAll();
+      void loadOrdersOnly();
     }, 2000);
-    const unsub = subscribeSync(() => {
-      void loadAll();
+    const unsub = subscribeSync((reason) => {
+      if (reason === 'orders') void loadOrdersOnly();
+      else void loadAll();
     });
     return () => {
       clearTimeout(initTimer);
       clearInterval(timer);
       unsub();
     };
-  }, [loadAll]);
+  }, [loadAll, loadOrdersOnly]);
 
   async function patchOrder(
     id: string,
@@ -131,6 +144,7 @@ export default function PosPage() {
       reannounce?: boolean;
     }
   ): Promise<Order | null> {
+    pollSeqRef.current += 1;
     const res = await fetch(`/api/orders/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -138,6 +152,7 @@ export default function PosPage() {
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { order: Order };
+    pollSeqRef.current += 1;
     setOrders((prev) => prev.map((o) => (o.id === id ? data.order : o)));
     broadcastSync('orders');
     return data.order;

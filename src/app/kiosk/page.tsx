@@ -72,6 +72,8 @@ export default function KioskPage() {
   } | null>(null);
   const announcedMapRef = useRef<Map<string, number> | null>(null);
   const popupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollSeqRef = useRef(0);
+  const inFlightPollRef = useRef(false);
 
   const triggerReadyAlert = useCallback(
     (order: Order, forceSpeak = false) => {
@@ -91,8 +93,12 @@ export default function KioskPage() {
   );
 
   const loadOrders = useCallback(async () => {
+    if (inFlightPollRef.current) return;
+    inFlightPollRef.current = true;
+    const mySeq = ++pollSeqRef.current;
     try {
       const latest = await fetchOrders(100);
+      if (mySeq !== pollSeqRef.current) return;
       setOrders(latest);
 
       if (announcedMapRef.current === null) {
@@ -119,6 +125,8 @@ export default function KioskPage() {
       }
     } catch {
       // Silent retry on next poll
+    } finally {
+      inFlightPollRef.current = false;
     }
   }, [triggerReadyAlert]);
 
@@ -349,6 +357,8 @@ export default function KioskPage() {
         throw new Error(data.error || 'Could not place order');
       }
       const data = (await res.json()) as { order: Order };
+      pollSeqRef.current += 1;
+      setOrders((prev) => [data.order, ...prev.filter((o) => o.id !== data.order.id)]);
       setPlacedOrder(data.order);
       setCart([]);
       setCustomerName('');

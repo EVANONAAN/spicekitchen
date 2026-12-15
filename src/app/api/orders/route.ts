@@ -18,7 +18,12 @@ export async function GET(req: Request) {
     const orders = await listOrders(limit);
     return NextResponse.json(
       { orders, serverTime: new Date().toISOString() },
-      { headers: { 'Cache-Control': 'no-store' } }
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+          'CDN-Cache-Control': 'no-store',
+        },
+      }
     );
   } catch (error) {
     console.error('GET /api/orders error:', error);
