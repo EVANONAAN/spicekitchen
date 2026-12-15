@@ -1,4 +1,4 @@
-import type { AppLang, MenuItem, Order, OrderStatus, SectionWindow } from './types';
+import type { AppLang, DietaryType, MenuItem, Order, OrderStatus, SectionWindow } from './types';
 
 export const SECTION_NAME_TA: Record<string, string> = {
   Tea: 'டீ வகைகள்',
@@ -46,7 +46,114 @@ export const NOTE_CHIP_TA: Record<string, string> = {
   Parcel: 'பார்சல்',
 };
 
+// Complete Tamil dictionary covering all 108 seeded menu items
 export const MENU_NAME_TA: Record<string, string> = {
+  // Veggie Bites & Fries
+  'Veg Nuggets': 'வெஜ் நக்கெட்ஸ்',
+  'Veg Cheese Balls': 'வெஜ் சீஸ் பால்ஸ்',
+  'Veg Pop Corn': 'வெஜ் பாப்கார்ன்',
+  'Paneer Rolls': 'பன்னீர் ரோல்ஸ்',
+  'Cheese Corn Nuggets': 'சீஸ் கார்ன் நக்கெட்ஸ்',
+  'Classic French Fries': 'கிளாசிக் பிரெஞ்சு ஃப்ரைஸ்',
+  'Peri Peri Fries': 'பெரி பெரி ஃப்ரைஸ்',
+  'Cheese Juicy French Fries': 'சீஸ் ஜூசி பிரெஞ்சு ஃப்ரைஸ்',
+
+  // Non-Veg Bites & Burgers
+  'Chicken Nugget': 'சிக்கன் நக்கெட்',
+  'Chicken Cheese Balls': 'சிக்கன் சீஸ் பால்ஸ்',
+  'Chicken Popcorn': 'சிக்கன் பாப்கார்ன்',
+  'Chicken Rolls': 'சிக்கன் ரோல்ஸ்',
+  'Veg Burger': 'வெஜ் பர்கர்',
+  'Paneer Burger': 'பன்னீர் பர்கர்',
+  'Chicken Burger': 'சிக்கன் பர்கர்',
+  'Chicken Peri Peri Burger': 'சிக்கன் பெரி பெரி பர்கர்',
+
+  // Pizza
+  'Veg Cheese Pizza': 'வெஜ் சீஸ் பீட்சா',
+  'Margherita Pizza': 'மார்கெரிட்டா பீட்சா',
+  'Corn Cheese Pizza': 'கார்ன் சீஸ் பீட்சா',
+  'Paneer Tikka Pizza': 'பன்னீர் டிக்கா பீட்சா',
+  'Chicken Tikka Pizza': 'சிக்கன் டிக்கா பீட்சா',
+
+  // Mumbai Spl. Chaat
+  'Pani Puri': 'பானி பூரி',
+  'Sev Puri': 'சேவ் பூரி',
+  'Cheese Puri': 'சீஸ் பூரி',
+  'Dahi Puri': 'தஹி பூரி',
+  'Bhel Puri': 'பேல் பூரி',
+  'Papdi Chaat': 'பாபடி சாட்',
+  'Corn Bhel Puri': 'கார்ன் பேல் பூரி',
+  'Vada Pav': 'வடா பாவ்',
+  'Mumbai Sandwich': 'மும்பை சாண்ட்விச்',
+
+  // Flavoured Milks
+  'Rose Milk': 'ரோஸ் மில்க்',
+  'Badam Milk': 'பாதாம் பால்',
+  'Cold Boost': 'குளிர்ந்த பூஸ்ட்',
+
+  // Thick Shakes
+  'Spl. Cold Coffee': 'ஸ்பெஷல் கோல்ட் காபி',
+  'Vanilla Shake': 'வெனிலா ஷேக்',
+  'Chocolate Shake': 'சாக்லேட் ஷேக்',
+  'Oreo Shake': 'ஓரியோ ஷேக்',
+  'Strawberry Shake': 'ஸ்ட்ராபெரி ஷேக்',
+  'Butterscotch Shake': 'பட்டர்ஸ்காட்ச் ஷேக்',
+  'Mango Milk Shake': 'மாம்பழ மில்க் ஷேக்',
+
+  // Mojitos
+  'Virgin Mojito': 'விர்ஜின் மொஜிடோ',
+  'Strawberry Mojito': 'ஸ்ட்ராபெரி மொஜிடோ',
+  'Blueberry Mojito': 'புளூபெரி மொஜிடோ',
+  'Blue Sky Mojito': 'புளூ ஸ்கை மொஜிடோ',
+
+  // Fresh Juices
+  Apple: 'ஆப்பிள் ஜூஸ்',
+  Orange: 'ஆரஞ்சு ஜூஸ்',
+  Pomegranate: 'மாதுளை ஜூஸ்',
+  Mosambi: 'சாத்துக்குடி ஜூஸ்',
+  Pineapple: 'அன்னாசி ஜூஸ்',
+  Fig: 'அத்திப்பழ ஜூஸ்',
+  Watermelon: 'தர்பூசணி ஜூஸ்',
+  Mango: 'மாம்பழ ஜூஸ்',
+  'Lemon Juice': 'எலுமிச்சை ஜூஸ்',
+  'Lemon Soda': 'லெமன் சோடா',
+
+  // Sandwiches - Veg & Toast
+  'Veg Sandwich': 'வெஜ் சாண்ட்விச்',
+  'Corn Sandwich': 'கார்ன் சாண்ட்விச்',
+  'Paneer Sandwich': 'பன்னீர் சாண்ட்விச்',
+  'Paneer Tikka Sandwich': 'பன்னீர் டிக்கா சாண்ட்விச்',
+  'Extra Cheese': 'எக்ஸ்ட்ரா சீஸ்',
+  'Butter Toast': 'பட்டர் டோஸ்ட்',
+  'Chilli Cheese Toast': 'சில்லி சீஸ் டோஸ்ட்',
+  'Garlic Cheese Bread': 'கார்லிக் சீஸ் பிரெட்',
+
+  // Non-Veg Sandwiches
+  'Egg Sandwich': 'முட்டை சாண்ட்விச்',
+  'Chicken Tikka Sandwich': 'சிக்கன் டிக்கா சாண்ட்விச்',
+  'Chicken Tikka Cheese': 'சிக்கன் டிக்கா சீஸ்',
+  'Fried Chicken Sandwich': 'ஃப்ரைடு சிக்கன் சாண்ட்விச்',
+  'Peri Peri Fried Chicken': 'பெரி பெரி ஃப்ரைடு சிக்கன்',
+
+  // Bread Omelette & Maggi
+  'Classic Bread Omelette': 'கிளாசிக் பிரெட் ஆம்லெட்',
+  'Cheese Bread Omelette': 'சீஸ் பிரெட் ஆம்லெட்',
+  'Masala Bread Omelette': 'மசாலா பிரெட் ஆம்லெட்',
+  'Classic Maggi': 'கிளாசிக் மேகி',
+  'Veg Maggi': 'வெஜ் மேகி',
+  'Egg Maggi': 'முட்டை மேகி',
+
+  // Momos & Wraps
+  'Classic Veg Mix Momos': 'வெஜ் மிக்ஸ் மோமோஸ்',
+  'Paneer Momos': 'பன்னீர் மோமோஸ்',
+  'Chicken Momos': 'சிக்கன் மோமோஸ்',
+  'Fried Momos Add-on': 'ஃப்ரைடு மோமோஸ் (கூடுதல்)',
+  'Classic Veg Wrap': 'கிளாசிக் வெஜ் ரேப்',
+  'Paneer Tikka Roll': 'பன்னீர் டிக்கா ரோல்',
+  'Chicken Tikka Roll': 'சிக்கன் டிக்கா ரோல்',
+  'Chicken Loaded Wrap': 'சிக்கன் லோடட் ரேப்',
+
+  // Tea
   'Spl. Tea': 'ஸ்பெஷல் டீ',
   'Black Tea': 'பிளாக் டீ',
   'Ginger Tea': 'இஞ்சி டீ',
@@ -56,6 +163,8 @@ export const MENU_NAME_TA: Record<string, string> = {
   'Fresh Lemon Tea': 'எலுமிச்சை டீ',
   'Green Tea': 'கிரீன் டீ',
   'Hibiscus Rose Tea': 'செம்பருத்தி ரோஸ் டீ',
+
+  // Coffee
   'Pure Filter Coffee': 'சுத்தமான ஃபில்டர் காபி',
   'Black Coffee': 'பிளாக் காபி',
   'Regular Coffee': 'ரெகுலர் காபி',
@@ -63,6 +172,8 @@ export const MENU_NAME_TA: Record<string, string> = {
   'Hazelnut Coffee': 'ஹேசல்நட் காபி',
   'Butterscotch Coffee': 'பட்டர்ஸ்காட்ச் காபி',
   'French Vanilla': 'பிரெஞ்சு வெனிலா காபி',
+
+  // Hot Drinks & Milo
   Milk: 'பால்',
   'Sukku Milk': 'சுக்கு பால்',
   Boost: 'பூஸ்ட்',
@@ -70,31 +181,8 @@ export const MENU_NAME_TA: Record<string, string> = {
   'Hot Badam Drink': 'சூடான பாதாம் பால்',
   'Hot Milo': 'சூடான மைலோ',
   'Cold Milo': 'குளிர்ந்த மைலோ',
-  'Vada Pav': 'வடா பாவ்',
-  'Cheese Vada Pav': 'சீஸ் வடா பாவ்',
-  'Pani Puri': 'பானி பூரி',
-  'Bhel Puri': 'பேல் பூரி',
-  'Dahi Puri': 'தஹி பூரி',
-  'Sev Puri': 'சேவ் பூரி',
-  'Samosa Chaat': 'சமோசா சாட்',
-  'Samosa (2 pcs)': 'சமோசா (2 பீஸ்)',
-  'French Fries': 'பிரெஞ்சு ஃப்ரைஸ்',
-  'Peri Peri Fries': 'பெரி பெரி ஃப்ரைஸ்',
-  'Classic Bread Omelette': 'கிளாசிக் பிரெட் ஆம்லெட்',
-  'Cheese Bread Omelette': 'சீஸ் பிரெட் ஆம்லெட்',
-  'Classic Maggi': 'கிளாசிக் மேகி',
-  'Cheese Maggi': 'சீஸ் மேகி',
-  'Veg Momos (6 pcs)': 'வெஜ் மோமோஸ் (6 பீஸ்)',
-  'Chicken Momos (6 pcs)': 'சிக்கன் மோமோஸ் (6 பீஸ்)',
-  'Badam Milk': 'பாதாம் பால்',
-  'Rose Milk': 'ரோஸ் மில்க்',
-  'Cold Coffee': 'கோல்ட் காபி',
-  'Sweet Lassi': 'இனிப்பு லஸ்ஸி',
-  'Fresh Lime': 'ஃபிரெஷ் லைம் ஜூஸ்',
-  'Watermelon Juice': 'தர்பூசணி ஜூஸ்',
-  'Pineapple Juice': 'அன்னாசி ஜூஸ்',
-  'Mint Mojito': 'மின்ட் மொஜிடோ',
-  'Blue Curacao Mojito': 'புளூ குராசோ மொஜிடோ',
+
+  // Soups
   'Hot & Sour Soup': 'ஹாட் & சோர் சூப்',
   'Mixed Veg Soup': 'மிக்ஸ்டு வெஜ் சூப்',
   'Sweet Corn Veg Soup': 'ஸ்வீட் கார்ன் வெஜ் சூப்',
@@ -120,6 +208,22 @@ export function getNoteLabel(note: string, lang: AppLang): string {
     return NOTE_CHIP_TA[note] ?? note;
   }
   return note;
+}
+
+export function getDietaryLabel(type: 'all' | DietaryType, lang: AppLang): string {
+  if (lang === 'ta') {
+    switch (type) {
+      case 'all':
+        return 'அனைத்தும்';
+      case 'veg':
+        return 'சைவம்';
+      case 'egg':
+        return 'முட்டை';
+      case 'non-veg':
+        return 'அசைவம்';
+    }
+  }
+  return type === 'all' ? 'All' : type;
 }
 
 export function getStatusLabel(status: OrderStatus, lang: AppLang): string {

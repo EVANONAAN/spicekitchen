@@ -48,6 +48,7 @@ import {
   type PublicShopSettings,
 } from '@/lib/client-api';
 import {
+  getDietaryLabel,
   getMenuName,
   getNoteLabel,
   getSectionName,
@@ -704,16 +705,22 @@ export default function KioskPage() {
             <div>
               <div className="flex flex-wrap items-center gap-2 font-display text-lg font-bold tracking-wide text-white">
                 <span>
-                  {settings.shopName} &bull; {tableLabel ? tableLabel.toUpperCase() : 'COUNTER TABLET'}
+                  {settings.shopName} &bull;{' '}
+                  {tableLabel
+                    ? tableLabel.toUpperCase()
+                    : lang === 'ta'
+                    ? 'கவுண்டர் டேப்லெட்'
+                    : 'COUNTER TABLET'}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 font-sans text-[11px] font-bold text-[#FAC50F]">
                   <Clock className="h-3 w-3" />
-                  Est. ~{estimatedWaitMins} mins
+                  {lang === 'ta' ? `சுமார் ~${estimatedWaitMins} நிமிடம்` : `Est. ~${estimatedWaitMins} mins`}
                 </span>
               </div>
               <div className="text-xs text-white/85">
-                Tap items to add sugar, ice &amp; spice notes &bull; {activeKitchenCount} orders in
-                kitchen
+                {lang === 'ta'
+                  ? `சர்க்கரை, ஐஸ் & காரம் தேர்வு செய்யவும் • ${activeKitchenCount} ஆர்டர்கள் தயாரிப்பில்`
+                  : `Tap items to add sugar, ice & spice notes • ${activeKitchenCount} orders in kitchen`}
               </div>
             </div>
           </div>
@@ -857,7 +864,7 @@ export default function KioskPage() {
                       : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
                   }`}
                 >
-                  {type === 'all' ? 'All' : type}
+                  {getDietaryLabel(type, lang)}
                 </button>
               ))}
             </div>
@@ -1021,7 +1028,9 @@ export default function KioskPage() {
                 type="text"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="Your Name (for Voice Call Pickup)"
+                placeholder={
+                  lang === 'ta' ? 'உங்கள் பெயர் (குரல் அழைப்பிற்கு)' : 'Your Name (for Voice Call Pickup)'
+                }
                 className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 text-sm font-medium text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
               />
               <div className="relative">
@@ -1031,7 +1040,11 @@ export default function KioskPage() {
                   inputMode="numeric"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="Mobile (Optional • 10th Chai Free)"
+                  placeholder={
+                    lang === 'ta'
+                      ? 'மொபைல் எண் (விருப்பம் • 10வது டீ இலவசம்)'
+                      : 'Mobile (Optional • 10th Chai Free)'
+                  }
                   className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] py-2 pr-3.5 pl-9 text-xs font-medium text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
                 />
               </div>
@@ -1138,7 +1151,7 @@ export default function KioskPage() {
             {upsellItems.length > 0 ? (
               <div className="mt-3 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#8F2800]">
-                  Pair With Your Order
+                  {lang === 'ta' ? 'இதனுடன் சேர்த்து சாப்பிட' : 'Pair With Your Order'}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {upsellItems.map((u) => (
@@ -1148,7 +1161,7 @@ export default function KioskPage() {
                       onClick={() => quickAdd(u)}
                       className="rounded-xl border border-[#F7941D]/50 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#1B1112] hover:bg-[#FFEBD2]"
                     >
-                      + {u.name} ({formatINR(u.price)})
+                      + {getMenuName(u, lang)} ({formatINR(u.price)})
                     </button>
                   ))}
                 </div>
@@ -1231,7 +1244,13 @@ export default function KioskPage() {
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-[#C30B12] py-3.5 text-sm font-bold text-white shadow-lg shadow-red-950/15 transition hover:bg-[#9B080E] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Sparkles className="h-4 w-4 text-[#FAC50F]" />
-              {submitting ? 'Sending Order to Kitchen...' : 'Place Order Now'}
+              {submitting
+                ? lang === 'ta'
+                  ? 'ஆர்டர் அனுப்பப்படுகிறது...'
+                  : 'Sending Order to Kitchen...'
+                : lang === 'ta'
+                ? 'ஆர்டர் செய்யவும்'
+                : 'Place Order Now'}
             </button>
           </div>
         </div>
@@ -1354,7 +1373,7 @@ export default function KioskPage() {
                               : 'border-[#F1D8D6] bg-white text-[#1B1112]'
                           }`}
                         >
-                          <span>{addon.name}</span>
+                          <span>{getMenuName(addon, lang)}</span>
                           <span className="font-mono font-bold">+{formatINR(addon.price)}</span>
                         </button>
                       );

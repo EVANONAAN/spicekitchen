@@ -7,7 +7,6 @@ import {
   Coffee,
   Flame,
   MapPin,
-  MessageCircle,
   Phone,
   Search,
   Sparkles,
@@ -19,10 +18,10 @@ import { CafeBackground } from './CafeBackground';
 import { DietaryDot } from './DietaryDot';
 import { formatINR, type PublicShopSettings } from '@/lib/client-api';
 import {
+  getDietaryLabel,
   getMenuName,
   getNoteLabel,
   getSectionName,
-  normalizeWhatsappDigits,
   useAppLanguage,
 } from '@/lib/i18n';
 import { SECTION_ORDER } from '@/lib/menu-seed';
@@ -127,7 +126,6 @@ export function WebsiteView({
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryType>('all');
   const [activeSection, setActiveSection] = useState<string>('All');
   const [heroNotePreview, setHeroNotePreview] = useState<string>('Low Sugar');
-  const shopWaDigits = normalizeWhatsappDigits(settings.whatsappNumber) || '919958824308';
   const jsonLd = useMemo(
     () => ({
       '@context': 'https://schema.org',
@@ -281,15 +279,6 @@ export function WebsiteView({
                   ? `இப்போது ஆர்டர் செய்க (${getNoteLabel(heroNotePreview, lang)})`
                   : `Order Now (${heroNotePreview})`}
               </Link>
-              <a
-                href={`https://wa.me/${shopWaDigits}?text=${encodeURIComponent(`Hi ${settings.shopName}, I would like to place/check an order.`)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-emerald-700 sm:w-auto"
-              >
-                <MessageCircle className="h-4 w-4" />
-                {lang === 'ta' ? 'வாட்ஸ்அப் ஆர்டர்' : 'WhatsApp Shop'}
-              </a>
             </div>
 
             <div className="mt-7 flex flex-wrap gap-5 text-xs font-medium text-white/85 sm:text-sm">
@@ -324,10 +313,10 @@ export function WebsiteView({
               <div className="flex items-center justify-between gap-4 border-b border-[#FFF1EE] pb-4">
                 <div>
                   <span className="text-xs font-bold uppercase tracking-widest text-[#C30B12]">
-                    Brewing Live Now
+                    {lang === 'ta' ? 'நேரடி சிறப்பு வகைகள்' : 'Brewing Live Now'}
                   </span>
                   <h2 className="font-display text-2xl font-bold text-[#1B1112]">
-                    Chai &amp; Counter Board
+                    {lang === 'ta' ? 'சாய் & கவுண்டர் மெனு' : 'Chai & Counter Board'}
                   </h2>
                 </div>
                 <SteamingChaiScene />
@@ -361,11 +350,14 @@ export function WebsiteView({
                   </div>
                   <div>
                     <div className="text-sm font-bold text-[#1B1112]">
-                      Counter Tablet + Live Voice Pickup
+                      {lang === 'ta'
+                        ? 'கவுண்டர் டேப்லெட் + நேரடி குரல் அழைப்பு'
+                        : 'Counter Tablet + Live Voice Pickup'}
                     </div>
                     <p className="mt-0.5 text-xs leading-relaxed text-[#6B4C4E]">
-                      Add items on the counter tablet with sugar &amp; ice notes. When ready, the
-                      counter screen pops up and announces your token aloud!
+                      {lang === 'ta'
+                        ? 'சர்க்கரை & ஐஸ் விருப்பங்களுடன் டேப்லெட்டில் ஆர்டர் செய்யுங்கள். ஆர்டர் ரெடியானதும் உங்கள் டோக்கன் எண் குரலில் அறிவிக்கப்படும்!'
+                        : "Add items on the counter tablet with sugar & ice notes. When ready, the counter screen pops up and announces your token aloud!"}
                     </p>
                   </div>
                 </div>
@@ -392,17 +384,19 @@ export function WebsiteView({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="text-xs font-bold uppercase tracking-widest text-[#C30B12]">
-              House Favorites
+              {lang === 'ta' ? 'வாடிக்கையாளர் விருப்பங்கள்' : 'House Favorites'}
             </span>
             <h2 className="mt-1 font-display text-3xl font-bold text-[#1B1112]">
-              Most Loved at {settings.shopName}
+              {lang === 'ta'
+                ? `${settings.shopName} சிறப்பு வகைகள்`
+                : `Most Loved at ${settings.shopName}`}
             </h2>
           </div>
           <Link
             href="/kiosk"
             className="text-sm font-bold text-[#C30B12] underline-offset-4 hover:underline"
           >
-            Order on Counter Tablet &rarr;
+            {lang === 'ta' ? 'கவுண்டர் டேப்லெட்டில் ஆர்டர் செய்ய →' : 'Order on Counter Tablet →'}
           </Link>
         </div>
 
@@ -448,10 +442,10 @@ export function WebsiteView({
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
             <div>
               <span className="text-xs font-bold uppercase tracking-widest text-[#C30B12]">
-                Synced Live From Admin
+                {lang === 'ta' ? 'நேரடி மெனு பட்டியல்' : 'Synced Live From Admin'}
               </span>
               <h2 className="mt-1 font-display text-3xl font-bold text-[#1B1112]">
-                Complete Menu
+                {lang === 'ta' ? 'முழு மெனு' : 'Complete Menu'}
               </h2>
             </div>
 
@@ -462,7 +456,7 @@ export function WebsiteView({
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search chai, chaat, pizza..."
+                  placeholder={lang === 'ta' ? 'டீ, சாட், பீட்சா தேடுக...' : 'Search chai, chaat, pizza...'}
                   className="w-full rounded-xl border border-[#ECCACA] bg-white py-2.5 pr-4 pl-10 text-sm text-[#1B1112] outline-none focus:border-[#C30B12]"
                 />
               </div>
@@ -476,7 +470,7 @@ export function WebsiteView({
                       : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF8F6]'
                   }`}
                 >
-                  {type === 'all' ? 'All Items' : type}
+                  {getDietaryLabel(type, lang)}
                 </button>
               ))}
             </div>
@@ -514,7 +508,9 @@ export function WebsiteView({
           {groupedMenu.length === 0 ? (
             <div className="mt-8 rounded-3xl border border-dashed border-[#E6C2BF] bg-white p-12 text-center">
               <p className="text-sm font-semibold text-[#6B4C4E]">
-                No menu items match your current filter.
+                {lang === 'ta'
+                  ? 'தேடிய உணவு வகைகள் கிடைக்கவில்லை.'
+                  : 'No menu items match your current filter.'}
               </p>
             </div>
           ) : (
@@ -549,7 +545,7 @@ export function WebsiteView({
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             {item.isAddon ? (
                               <span className="rounded-md bg-[#FFEBD2] px-2 py-0.5 text-[10px] font-bold text-[#8F2800]">
-                                Add-on
+                                {lang === 'ta' ? 'கூடுதல்' : 'Add-on'}
                               </span>
                             ) : null}
                             {!item.available ? (

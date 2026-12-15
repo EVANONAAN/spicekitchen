@@ -3,17 +3,19 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Coffee, LayoutDashboard, ReceiptText, Store, Tablet } from 'lucide-react';
+import { useAppLanguage } from '@/lib/i18n';
 import { LanguageToggle } from './LanguageToggle';
 
 const NAV_ITEMS = [
-  { href: '/', label: 'Website', icon: Store },
-  { href: '/kiosk', label: 'Counter Tablet', icon: Tablet },
-  { href: '/pos', label: 'Billing & Kitchen', icon: ReceiptText },
-  { href: '/admin', label: 'Admin Panel', icon: LayoutDashboard },
+  { href: '/', label: 'Website', labelTa: 'முகப்பு', icon: Store },
+  { href: '/kiosk', label: 'Counter Tablet', labelTa: 'கவுண்டர் ஆர்டர்', icon: Tablet },
+  { href: '/pos', label: 'Billing & Kitchen', labelTa: 'பில்லிங் & சமையலறை', icon: ReceiptText },
+  { href: '/admin', label: 'Admin Panel', labelTa: 'நிர்வாகம்', icon: LayoutDashboard },
 ];
 
 export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
   const pathname = usePathname();
+  const [lang] = useAppLanguage();
 
   return (
     <header className="no-print sticky top-0 z-40 border-b border-[#F1D8D6] bg-white/95 backdrop-blur-md">
@@ -45,7 +47,7 @@ export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
 
         <div className="flex items-center justify-between gap-2 md:justify-end">
           <nav className="no-scrollbar flex w-full items-center gap-1 overflow-x-auto rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3] md:w-auto">
-            {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+            {NAV_ITEMS.map(({ href, label, labelTa, icon: Icon }) => {
               const active = pathname === href;
               return (
                 <Link
@@ -58,7 +60,7 @@ export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
                   }`}
                 >
                   <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#FAC50F]' : ''}`} />
-                  <span>{label}</span>
+                  <span>{lang === 'ta' ? labelTa : label}</span>
                 </Link>
               );
             })}
