@@ -55,9 +55,9 @@ export default function PreviewPage() {
 
       <div className="mx-auto max-w-[1440px] px-4 py-4 sm:px-6">
         {/* Device & Screen Control Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#F1D8D6] bg-white/95 p-3.5 shadow-sm backdrop-blur-md">
+        <div className="flex flex-col gap-3 rounded-3xl border border-[#F1D8D6] bg-white/95 p-3 shadow-sm backdrop-blur-md lg:flex-row lg:items-center lg:justify-between lg:p-3.5">
           {/* Three View Options: 1. Desktop, 2. Tablet, 3. Mobile */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3]">
+          <div className="no-scrollbar flex w-full items-center gap-1.5 overflow-x-auto rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3] lg:w-auto">
             {VIEW_MODES.map(({ id, label, subtitle, icon: Icon }) => {
               const active = viewMode === id;
               return (
@@ -65,7 +65,7 @@ export default function PreviewPage() {
                   key={id}
                   type="button"
                   onClick={() => setViewMode(id)}
-                  className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                     active
                       ? 'bg-[#C30B12] text-white shadow-sm'
                       : 'text-[#5C3A3D] hover:bg-white hover:text-[#C30B12]'

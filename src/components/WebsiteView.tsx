@@ -222,18 +222,18 @@ export function WebsiteView({
 
       {/* Cinematic Hero Section over Live Tea-Pouring Video */}
       <section className="relative overflow-hidden border-b border-[#F1D8D6] bg-gradient-to-r from-[#1B1112]/82 via-[#33080B]/68 to-[#C30B12]/45 text-white">
-        <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:items-center lg:py-16">
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 sm:px-6 sm:py-12 lg:grid-cols-12 lg:items-center lg:gap-10 lg:py-16">
           <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#FAC50F]/50 bg-[#C30B12]/85 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-[#FAC50F] shadow-sm">
-              <Coffee className="h-3.5 w-3.5 text-[#FAC50F]" />
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#FAC50F]/50 bg-[#C30B12]/85 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FAC50F] shadow-sm sm:px-3.5 sm:text-xs">
+              <Coffee className="h-3.5 w-3.5 shrink-0 text-[#FAC50F]" />
               {lang === 'ta'
                 ? 'புதிய டீ & மும்பை சாட் — பம்மல், சென்னை'
                 : 'Freshly Brewed & Made to Order • Pammal, Chennai'}
             </div>
-            <h1 className="mt-5 font-display text-4xl font-bold tracking-tight text-white drop-shadow-sm sm:text-5xl lg:text-6xl">
+            <h1 className="mt-4 font-display text-3xl font-bold tracking-tight text-white drop-shadow-sm sm:mt-5 sm:text-5xl lg:text-6xl">
               {settings.shopName}
             </h1>
-            <p className="mt-4 max-w-2xl text-base leading-relaxed text-white/90 sm:text-lg">
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-white/90 sm:mt-4 sm:text-lg">
               {lang === 'ta'
                 ? 'சர்க்கரை குறைவு, இஞ்சி டீ, ஃபில்டர் காபி மற்றும் சூடான ஸ்நாக்ஸ் — கவுண்டர் டேப்லெட்டில் ஆர்டர் செய்து உடனே குரல் அறிவிப்பு மூலம் பெற்றுக்கொள்ளுங்கள்.'
                 : `${settings.tagline}. Customize every cup—low sugar, no sugar, ginger punch, or extra ice—straight on our counter tablet and hear your token called live when it's piping hot.`}
@@ -262,10 +262,10 @@ export function WebsiteView({
               </div>
             </div>
 
-            <div className="mt-7 flex flex-wrap items-center gap-3">
+            <div className="mt-6 flex flex-col gap-2.5 sm:mt-7 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
               <a
                 href="#live-menu"
-                className="inline-flex items-center gap-2 rounded-2xl bg-[#C30B12] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-black/25 ring-1 ring-[#FAC50F]/40 transition hover:bg-[#9B080E]"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-[#C30B12] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-black/25 ring-1 ring-[#FAC50F]/40 transition hover:bg-[#9B080E] sm:w-auto"
               >
                 <Flame className="h-4 w-4 text-[#FAC50F]" />
                 {lang === 'ta'
@@ -274,7 +274,7 @@ export function WebsiteView({
               </a>
               <Link
                 href="/kiosk"
-                className="inline-flex items-center gap-2 rounded-2xl border border-white/30 bg-white/95 px-6 py-3.5 text-sm font-bold text-[#1B1112] shadow-lg transition hover:bg-[#FAC50F]"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-white/30 bg-white/95 px-6 py-3.5 text-sm font-bold text-[#1B1112] shadow-lg transition hover:bg-[#FAC50F] sm:w-auto"
               >
                 <Tablet className="h-4 w-4 text-[#C30B12]" />
                 {lang === 'ta'
@@ -285,7 +285,7 @@ export function WebsiteView({
                 href={`https://wa.me/${shopWaDigits}?text=${encodeURIComponent(`Hi ${settings.shopName}, I would like to place/check an order.`)}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-emerald-700"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-emerald-700 sm:w-auto"
               >
                 <MessageCircle className="h-4 w-4" />
                 {lang === 'ta' ? 'வாட்ஸ்அப் ஆர்டர்' : 'WhatsApp Shop'}
@@ -483,7 +483,7 @@ export function WebsiteView({
           </div>
 
           {/* Section Filter Pills */}
-          <div className="mt-6 flex gap-2 overflow-x-auto pb-2">
+          <div className="no-scrollbar mt-6 flex gap-2 overflow-x-auto pb-2">
             <button
               onClick={() => setActiveSection('All')}
               className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${

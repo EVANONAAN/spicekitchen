@@ -591,17 +591,17 @@ export default function PosPage() {
       : '';
 
   return (
-    <div className="min-h-screen bg-[#FFF8F6]">
+    <div className={`min-h-screen bg-[#FFF8F6] ${activeTab === 'billing' && posCart.length > 0 ? 'pb-24 lg:pb-6' : 'pb-6'}`}>
       <AppNav shopName={settings.shopName} />
 
       <PinGate title="Billing & Kitchen POS" requirePin={settings.requirePin}>
-        <div className="no-print mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <div className="no-print mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
           {/* POS Header Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#F1D8D6] bg-white p-5 shadow-xs">
+          <div className="flex flex-col gap-3 rounded-3xl border border-[#F1D8D6] bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="flex items-center gap-2">
-                <ChefHat className="h-5 w-5 text-[#C30B12]" />
-                <h1 className="font-display text-2xl font-bold text-[#1B1112]">
+                <ChefHat className="h-5 w-5 shrink-0 text-[#C30B12]" />
+                <h1 className="font-display text-xl font-bold text-[#1B1112] sm:text-2xl">
                   Team Kitchen &amp; Billing POS
                 </h1>
               </div>
@@ -617,27 +617,27 @@ export default function PosPage() {
                   unlockAudio();
                   setKitchenDingEnabled((v) => !v);
                 }}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
                   kitchenDingEnabled
                     ? 'bg-emerald-100 text-emerald-900'
                     : 'bg-stone-100 text-stone-600'
                 }`}
               >
-                {kitchenDingEnabled ? 'New Order Ding: ON' : 'New Order Ding: OFF'}
+                {kitchenDingEnabled ? 'Ding: ON' : 'Ding: OFF'}
               </button>
 
               <button
                 onClick={() => void loadAll()}
-                className="flex items-center gap-1.5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF1EE]"
+                className="flex items-center gap-1.5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF1EE]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Sync
               </button>
 
-              <div className="flex rounded-2xl bg-[#FFF1EE] p-1">
+              <div className="no-scrollbar flex w-full overflow-x-auto rounded-2xl bg-[#FFF1EE] p-1 sm:w-auto">
                 <button
                   onClick={() => setActiveTab('queue')}
-                  className={`flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                  className={`flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition sm:flex-initial sm:px-4 ${
                     activeTab === 'queue'
                       ? 'bg-[#C30B12] text-white'
                       : 'text-[#5C3A3D] hover:text-[#1B1112]'
@@ -648,7 +648,7 @@ export default function PosPage() {
                 </button>
                 <button
                   onClick={() => setActiveTab('billing')}
-                  className={`flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                  className={`flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition sm:flex-initial sm:px-4 ${
                     activeTab === 'billing'
                       ? 'bg-[#C30B12] text-white'
                       : 'text-[#5C3A3D] hover:text-[#1B1112]'
@@ -662,21 +662,21 @@ export default function PosPage() {
           </div>
 
           {activeTab === 'queue' ? (
-            <div className="mt-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap gap-2">
+            <div className="mt-5">
+              <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1 lg:pb-0">
                   {(
                     [
                       ['active', `Kitchen Active (${counts.active})`],
-                      ['ready', `Ready / Voice Called (${counts.ready})`],
+                      ['ready', `Ready / Called (${counts.ready})`],
                       ['completed', `Completed (${counts.completed})`],
-                      ['all', `All Orders (${orders.length})`],
+                      ['all', `All (${orders.length})`],
                     ] as const
                   ).map(([key, label]) => (
                     <button
                       key={key}
                       onClick={() => setQueueFilter(key)}
-                      className={`rounded-2xl px-4 py-2 text-xs font-bold transition ${
+                      className={`shrink-0 whitespace-nowrap rounded-2xl px-3.5 py-2 text-xs font-bold transition sm:px-4 ${
                         queueFilter === key
                           ? 'bg-[#C30B12] text-white shadow-xs'
                           : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
@@ -687,7 +687,7 @@ export default function PosPage() {
                   ))}
                 </div>
 
-                <div className="flex items-center gap-1 rounded-2xl border border-[#F1D8D6] bg-white p-1">
+                <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl border border-[#F1D8D6] bg-white p-1">
                   {(
                     [
                       ['all', 'All Stations'],
@@ -698,7 +698,7 @@ export default function PosPage() {
                     <button
                       key={st}
                       onClick={() => setStationFilter(st)}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                         stationFilter === st
                           ? 'bg-[#F7941D] text-white'
                           : 'text-[#5C3A3D] hover:bg-[#FFF8F6]'
@@ -711,7 +711,7 @@ export default function PosPage() {
               </div>
 
               {loading ? (
-                <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {Array.from({ length: 3 }).map((_, i) => (
                     <div
                       key={i}
@@ -720,14 +720,14 @@ export default function PosPage() {
                   ))}
                 </div>
               ) : filteredOrders.length === 0 ? (
-                <div className="mt-6 rounded-3xl border border-dashed border-[#E6C2BF] bg-white p-12 text-center">
+                <div className="mt-6 rounded-3xl border border-dashed border-[#E6C2BF] bg-white p-10 text-center">
                   <p className="text-sm font-semibold text-[#6B4C4E]">
                     No orders in this queue right now. Orders placed on the Counter Tablet will pop
                     in here automatically.
                   </p>
                 </div>
               ) : (
-                <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {filteredOrders.map((order) => (
                     <div
                       key={order.id}
@@ -1054,8 +1054,8 @@ export default function PosPage() {
                 </div>
               </div>
 
-              <div className="lg:col-span-5">
-                <div className="rounded-3xl border border-[#F1D8D6] bg-white p-5 shadow-lg">
+              <div id="pos-walkin-panel" className="min-w-0 lg:col-span-5">
+                <div className="rounded-3xl border border-[#F1D8D6] bg-white p-4 shadow-lg sm:p-5">
                   <h2 className="font-display text-xl font-bold text-[#1B1112]">
                     Walk-In Counter Bill
                   </h2>
@@ -1101,7 +1101,7 @@ export default function PosPage() {
                     </div>
                   ) : null}
 
-                  <div className="mt-2 grid grid-cols-3 gap-2">
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <select
                       value={posOrderType}
                       onChange={(e) => setPosOrderType(e.target.value as OrderType)}
@@ -1374,10 +1374,31 @@ export default function PosPage() {
         </div>
       </PinGate>
 
+      {/* Mobile Jump Bar for Walk-In Bill */}
+      {activeTab === 'billing' && posCart.length > 0 && !receiptState ? (
+        <div className="no-print fixed inset-x-3 bottom-3 z-40 lg:hidden">
+          <button
+            type="button"
+            onClick={() =>
+              document.getElementById('pos-walkin-panel')?.scrollIntoView({ behavior: 'smooth' })
+            }
+            className="flex w-full items-center justify-between rounded-2xl bg-[#C30B12] px-4 py-3 text-white shadow-2xl ring-2 ring-[#FAC50F]/70"
+          >
+            <span className="text-xs font-bold">
+              {posCart.reduce((s, l) => s + l.qty, 0)} items &bull;{' '}
+              <span className="font-mono text-[#FAC50F]">{formatINR(posTotal)}</span>
+            </span>
+            <span className="rounded-xl bg-white px-3 py-1 text-xs font-bold text-[#C30B12]">
+              Go to Walk-In Bill ↑
+            </span>
+          </button>
+        </div>
+      ) : null}
+
       {/* Settlement Modal with Split Payment & Dynamic UPI QR */}
       {settlingOrder ? (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-xs sm:p-4">
+          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6">
             <div className="flex items-center justify-between border-b border-stone-200 pb-3">
               <div>
                 <h3 className="font-display text-xl font-bold text-[#1B1112]">

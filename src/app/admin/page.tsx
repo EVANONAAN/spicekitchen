@@ -839,23 +839,37 @@ export default function AdminPage() {
       <AppNav shopName={settings.shopName} />
 
       <PinGate title="Admin Control Panel" requirePin={settings.requirePin} requiredRole="owner">
-        <div className="no-print mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <div className="no-print mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
           {/* Header & Tabs */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#F1D8D6] bg-white p-5 shadow-xs">
-            <div>
-              <div className="flex items-center gap-2">
-                <LayoutDashboard className="h-5 w-5 text-[#C30B12]" />
-                <h1 className="font-display text-2xl font-bold text-[#1B1112]">
-                  {settings.shopName} &bull; Master Admin
-                </h1>
+          <div className="flex flex-col gap-3 rounded-3xl border border-[#F1D8D6] bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <LayoutDashboard className="h-5 w-5 shrink-0 text-[#C30B12]" />
+                  <h1 className="font-display text-xl font-bold text-[#1B1112] sm:text-2xl">
+                    {settings.shopName} &bull; Master Admin
+                  </h1>
+                </div>
+                <p className="mt-0.5 text-xs text-[#6B4C4E]">
+                  Website, Counter Tablet, Billing POS, Expenses, Suppliers &amp; Marketing.
+                </p>
               </div>
-              <p className="mt-0.5 text-xs text-[#6B4C4E]">
-                One control center for Website, Counter Tablet, Billing POS, Expenses &amp; Marketing.
-              </p>
+              {settings.requirePin ? (
+                <button
+                  onClick={() => {
+                    void logoutStaffSession().then(() => window.location.reload());
+                  }}
+                  className="flex shrink-0 items-center gap-1 rounded-xl border border-[#ECCACA] bg-white px-3 py-2 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE] lg:hidden"
+                  title="Lock staff session"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Lock
+                </button>
+              ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex flex-wrap gap-1 rounded-2xl bg-[#FFF1EE] p-1">
+            <div className="flex items-center gap-2">
+              <div className="no-scrollbar flex w-full gap-1 overflow-x-auto rounded-2xl bg-[#FFF1EE] p-1 lg:w-auto">
                 {(
                   [
                     ['overview', 'Overview & Z-Report', BarChart3],
@@ -868,7 +882,7 @@ export default function AdminPage() {
                   <button
                     key={id}
                     onClick={() => setTab(id)}
-                    className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-bold transition ${
                       tab === id
                         ? 'bg-[#C30B12] text-white'
                         : 'text-[#5C3A3D] hover:text-[#1B1112]'
@@ -885,7 +899,7 @@ export default function AdminPage() {
                   onClick={() => {
                     void logoutStaffSession().then(() => window.location.reload());
                   }}
-                  className="flex items-center gap-1 rounded-xl border border-[#ECCACA] bg-white px-3 py-2 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE]"
+                  className="hidden shrink-0 items-center gap-1 rounded-xl border border-[#ECCACA] bg-white px-3 py-2 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE] lg:flex"
                   title="Lock staff session"
                 >
                   <LogOut className="h-3.5 w-3.5" />
@@ -897,9 +911,11 @@ export default function AdminPage() {
 
           {/* Date Range Bar */}
           {!loading && (tab === 'overview' || tab === 'orders') ? (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F1D8D6] bg-white px-4 py-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-xs font-bold uppercase text-[#6B4C4E]">Period:</span>
+            <div className="mt-4 flex flex-col gap-2.5 rounded-2xl border border-[#F1D8D6] bg-white px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
+                <span className="mr-1 shrink-0 text-xs font-bold uppercase text-[#6B4C4E]">
+                  Period:
+                </span>
                 {(
                   [
                     ['today', 'Today'],
@@ -912,7 +928,7 @@ export default function AdminPage() {
                   <button
                     key={preset}
                     onClick={() => setDatePreset(preset)}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                       datePreset === preset
                         ? 'bg-[#C30B12] text-white'
                         : 'bg-[#FFF8F6] text-[#5C3A3D] hover:bg-[#FFF1EE]'
@@ -1187,7 +1203,7 @@ export default function AdminPage() {
                       <select
                         value={expCategory}
                         onChange={(e) => setExpCategory(e.target.value)}
-                        className="col-span-5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-semibold"
+                        className="col-span-12 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs font-semibold sm:col-span-5"
                       >
                         <option>Milk &amp; Dairy</option>
                         <option>Tea &amp; Spices</option>
@@ -1201,7 +1217,7 @@ export default function AdminPage() {
                         value={expDesc}
                         onChange={(e) => setExpDesc(e.target.value)}
                         placeholder="e.g. 10L Milk"
-                        className="col-span-4 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs"
+                        className="col-span-8 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 text-xs sm:col-span-4"
                       />
                       <input
                         type="number"
@@ -1209,7 +1225,7 @@ export default function AdminPage() {
                         value={expAmount}
                         onChange={(e) => setExpAmount(e.target.value)}
                         placeholder="₹"
-                        className="col-span-3 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 font-mono text-xs font-bold"
+                        className="col-span-4 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-2.5 py-2 font-mono text-xs font-bold sm:col-span-3"
                       />
                     </div>
                     <div className="mt-2.5 flex items-center justify-between">
@@ -2688,8 +2704,8 @@ export default function AdminPage() {
 
       {/* Add / Edit Menu Item Modal */}
       {editingItem ? (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-xs sm:p-4">
+          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6">
             <div className="flex items-center justify-between border-b border-stone-200 pb-3">
               <h3 className="font-display text-xl font-bold text-[#1B1112]">
                 {editingItem.id ? 'Edit Menu Item' : 'Add New Menu Item / Combo'}

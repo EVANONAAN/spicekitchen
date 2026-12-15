@@ -25,8 +25,8 @@ export function ThermalReceiptModal({
   const whatsappBillUrl = buildWhatsappBillUrl(order, settings, origin);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-      <div className="no-print flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-4">
+      <div className="no-print flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
           <div>
             <h3 className="font-bold text-stone-900">
@@ -83,26 +83,26 @@ export function ThermalReceiptModal({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 bg-stone-50 px-5 py-3.5">
+        <div className="flex flex-col gap-2 border-t border-stone-200 bg-stone-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
           <a
             href={whatsappBillUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 sm:w-auto sm:py-2"
           >
             <MessageCircle className="h-4 w-4" />
             Send Bill on WhatsApp
           </a>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-end gap-2">
             <button
               onClick={onClose}
-              className="rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+              className="flex-1 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 sm:flex-initial"
             >
               Close
             </button>
             <button
               onClick={() => window.print()}
-              className="flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-semibold text-white hover:bg-[#9B080E]"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-semibold text-white hover:bg-[#9B080E] sm:flex-initial"
             >
               <Printer className="h-4 w-4 text-[#FAC50F]" />
               Print {mode === 'kot' ? 'KOT' : copies === 2 ? '2 Copies' : 'Bill'}

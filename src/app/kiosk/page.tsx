@@ -691,7 +691,7 @@ export default function KioskPage() {
       : '';
 
   return (
-    <div className="min-h-screen bg-[#FFF8F6]">
+    <div className={`min-h-screen bg-[#FFF8F6] ${cart.length > 0 ? 'pb-24 lg:pb-6' : 'pb-6'}`}>
       {!kioskLocked ? <AppNav shopName={settings.shopName} /> : null}
 
       {/* Kiosk Top Bar */}
@@ -804,23 +804,23 @@ export default function KioskPage() {
       </div>
 
       {/* Main Split Layout */}
-      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
+      <div className="mx-auto grid max-w-7xl gap-6 px-3 py-4 sm:px-6 sm:py-6 lg:grid-cols-12">
         {/* Menu Area */}
-        <div className="lg:col-span-8">
+        <div className="min-w-0 lg:col-span-8">
           {/* Quick Order 1-Tap Favorites Strip */}
           {quickTopItems.length > 0 && !search.trim() && activeSection === 'All' ? (
-            <div className="mb-4 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3.5">
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#8F2800]">
+            <div className="mb-4 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3">
+              <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#8F2800] sm:text-xs">
                 <Sparkles className="h-3.5 w-3.5 text-[#C30B12]" />
                 {lang === 'ta' ? 'விரைவு ஆர்டர் (1-தட்டு)' : 'Quick Order (1-Tap Counter Favorites)'}
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
                 {quickTopItems.filter(isItemOrderable).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => quickAdd(item)}
-                    className="flex items-center gap-2 rounded-xl border border-[#F7941D]/50 bg-white px-3 py-2 text-xs font-bold text-[#1B1112] shadow-2xs transition hover:border-[#C30B12] hover:bg-[#FFF1EE]"
+                    className="flex shrink-0 items-center gap-2 rounded-xl border border-[#F7941D]/50 bg-white px-3 py-2 text-xs font-bold text-[#1B1112] shadow-2xs transition hover:border-[#C30B12] hover:bg-[#FFF1EE]"
                   >
                     <DietaryDot dietary={item.dietary} />
                     <span>{getMenuName(item, lang)}</span>
@@ -831,7 +831,7 @@ export default function KioskPage() {
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
             <div className="relative flex-1">
               <Search className="absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#916E71]" />
               <input
@@ -843,15 +843,15 @@ export default function KioskPage() {
                     ? 'டீ, காபி, சாட், மேகி, ஜூஸ் தேடுக...'
                     : 'Search Tea, Coffee, Chaat, Maggi, Juice...'
                 }
-                className="w-full rounded-2xl border border-[#ECCACA] bg-white py-3.5 pr-4 pl-11 text-sm font-medium text-[#1B1112] shadow-xs outline-none focus:border-[#C30B12]"
+                className="w-full rounded-2xl border border-[#ECCACA] bg-white py-3 pr-4 pl-11 text-sm font-medium text-[#1B1112] shadow-xs outline-none focus:border-[#C30B12] sm:py-3.5"
               />
             </div>
-            <div className="flex gap-1.5">
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
               {(['all', 'veg', 'egg', 'non-veg'] as const).map((type) => (
                 <button
                   key={type}
                   onClick={() => setDietaryFilter(type)}
-                  className={`rounded-2xl px-3.5 py-3 text-xs font-bold capitalize transition ${
+                  className={`shrink-0 rounded-2xl px-3.5 py-2.5 text-xs font-bold capitalize transition sm:py-3 ${
                     dietaryFilter === type
                       ? 'bg-[#C30B12] text-white'
                       : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
@@ -863,7 +863,7 @@ export default function KioskPage() {
             </div>
           </div>
 
-          <div className="mt-4 flex gap-2 overflow-x-auto pb-2">
+          <div className="no-scrollbar mt-4 flex gap-2 overflow-x-auto pb-2">
             <button
               onClick={() => setActiveSection('All')}
               className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
@@ -980,8 +980,8 @@ export default function KioskPage() {
         </div>
 
         {/* Cart & Checkout Panel */}
-        <div className="lg:col-span-4">
-          <div className="sticky top-20 rounded-3xl border border-[#F1D8D6] bg-white p-5 shadow-xl shadow-red-950/5">
+        <div id="kiosk-cart-panel" className="min-w-0 lg:col-span-4">
+          <div className="rounded-3xl border border-[#F1D8D6] bg-white p-4 shadow-xl shadow-red-950/5 sm:p-5 lg:sticky lg:top-20">
             <div className="flex items-center justify-between border-b border-[#FFF1EE] pb-3.5">
               <div className="flex items-center gap-2">
                 <ShoppingBag className="h-5 w-5 text-[#C30B12]" />
@@ -1237,10 +1237,32 @@ export default function KioskPage() {
         </div>
       </div>
 
+      {/* Mobile & Portrait Tablet Floating Cart Bar */}
+      {cart.length > 0 && !placedOrder && !customizingItem ? (
+        <div className="fixed inset-x-3 bottom-3 z-40 lg:hidden">
+          <button
+            type="button"
+            onClick={() =>
+              document.getElementById('kiosk-cart-panel')?.scrollIntoView({ behavior: 'smooth' })
+            }
+            className="flex w-full items-center justify-between rounded-2xl bg-[#C30B12] px-4 py-3.5 text-white shadow-2xl ring-2 ring-[#FAC50F]/70"
+          >
+            <span className="flex items-center gap-2 text-xs font-bold sm:text-sm">
+              <ShoppingBag className="h-4 w-4 text-[#FAC50F]" />
+              {cart.reduce((s, c) => s + c.qty, 0)} {lang === 'ta' ? 'பொருட்கள்' : 'items'} &bull;{' '}
+              <span className="font-mono text-[#FAC50F]">{formatINR(cartTotal)}</span>
+            </span>
+            <span className="rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-[#C30B12]">
+              {lang === 'ta' ? 'பில் பார்க்க ↑' : 'Review & Order ↑'}
+            </span>
+          </button>
+        </div>
+      ) : null}
+
       {/* Item Customization Modal */}
       {customizingItem ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
             <div className="flex items-start justify-between border-b border-stone-200 bg-[#FFF8F6] px-6 py-4">
               <div>
                 <div className="flex items-center gap-2">
@@ -1382,8 +1404,8 @@ export default function KioskPage() {
 
       {/* Order Placed Confirmation Modal with UPI QR + Claim Ping + Phone Tracker + 10s Auto-Reset */}
       {placedOrder ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 text-center shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-xs sm:p-4">
+          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-5 text-center shadow-2xl sm:p-6">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
               <CheckCircle2 className="h-8 w-8" />
             </div>
