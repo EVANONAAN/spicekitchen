@@ -1,10 +1,15 @@
 'use client';
 
 import { RefreshCw, Wifi, WifiOff } from 'lucide-react';
+import { useAppLanguage } from '@/lib/i18n';
 import { useSyncStatus } from '@/lib/offline-store';
 
 export function SyncStatusPill({ compact = false }: { compact?: boolean }) {
   const { online, pendingCount, syncing, triggerSync } = useSyncStatus();
+  const [lang] = useAppLanguage();
+
+  const onlineText = lang === 'ta' ? 'ஆன்லைன்' : 'Online';
+  const offlineText = lang === 'ta' ? 'ஆஃப்லைன்' : 'Offline';
 
   return (
     <div className="inline-flex items-center gap-1.5">
@@ -29,7 +34,7 @@ export function SyncStatusPill({ compact = false }: { compact?: boolean }) {
         ) : (
           <WifiOff className="h-3.5 w-3.5 text-rose-600" />
         )}
-        <span>{online ? 'Online' : 'Offline'}</span>
+        <span>{online ? onlineText : offlineText}</span>
         {pendingCount > 0 ? (
           <span className="rounded-full bg-[#C30B12] px-1.5 py-0.5 text-[10px] font-black text-white">
             {compact ? pendingCount : `${pendingCount} queued`}
@@ -45,7 +50,7 @@ export function SyncStatusPill({ compact = false }: { compact?: boolean }) {
           className="inline-flex items-center gap-1 rounded-full border border-[#F7941D]/40 bg-[#FFF8F6] px-2.5 py-1 text-[11px] font-bold text-[#9B080E] hover:bg-[#FAC50F]/25 disabled:opacity-50"
         >
           <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
-          <span>{syncing ? 'Syncing…' : 'Sync Now'}</span>
+          <span>{syncing ? 'Syncing…' : lang === 'ta' ? 'இப்போது ஒத்திசை' : 'Sync Now'}</span>
         </button>
       ) : null}
     </div>

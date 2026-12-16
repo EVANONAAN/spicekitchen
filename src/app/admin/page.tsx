@@ -51,6 +51,7 @@ import {
   type PublicShopSettings,
 } from '@/lib/client-api';
 import { DEFAULT_SETTINGS, SECTION_ORDER } from '@/lib/menu-seed';
+import { useAppLanguage } from '@/lib/i18n';
 import {
   loadCombosOfflineSafe,
   loadMenuOfflineSafe,
@@ -87,6 +88,7 @@ function toLocalYmd(date: Date): string {
 }
 
 export default function AdminPage() {
+  const [lang] = useAppLanguage();
   const [tab, setTab] = useState<AdminTab>('overview');
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -172,7 +174,7 @@ export default function AdminPage() {
     try {
       const [m, o, s, cb, h] = await Promise.all([
         loadMenuOfflineSafe(),
-        loadOrdersOfflineSafe(500, 'all'),
+        loadOrdersOfflineSafe(2000, 'all'),
         loadSettingsOfflineSafe(),
         loadCombosOfflineSafe(),
         fetchHealth().catch(() => null),
@@ -1020,23 +1022,25 @@ export default function AdminPage() {
     : '';
 
   return (
-    <div className="min-h-screen bg-[#FFF8F6]">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#FFF8F6]">
       <AppNav shopName={settings.shopName} />
 
       <PinGate title="Admin Control Panel" requirePin={settings.requirePin} requiredRole="owner">
-        <div className="no-print mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
+        <div className="no-print mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
           {/* Header & Tabs */}
           <div className="flex flex-col gap-3 rounded-3xl border border-[#F1D8D6] bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-start justify-between gap-2">
-              <div>
+            <div className="flex min-w-0 items-start justify-between gap-2">
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <LayoutDashboard className="h-5 w-5 shrink-0 text-[#C30B12]" />
-                  <h1 className="font-display text-xl font-bold text-[#1B1112] sm:text-2xl">
-                    {settings.shopName} &bull; Master Admin
+                  <h1 className="truncate font-display text-lg font-bold text-[#1B1112] sm:text-2xl">
+                    {settings.shopName} &bull; {lang === 'ta' ? 'நிர்வாகப் பலகை' : 'Master Admin'}
                   </h1>
                 </div>
                 <p className="mt-0.5 text-xs text-[#6B4C4E]">
-                  Website, Counter Tablet, Billing POS, Expenses, Suppliers &amp; Marketing.
+                  {lang === 'ta'
+                    ? 'விற்பனை, Z-அறிக்கை, மெனு, கடன் கணக்குகள், விளம்பரம் & அமைப்புகள்.'
+                    : 'Website, Counter Tablet, Billing POS, Expenses, Suppliers & Marketing.'}
                 </p>
               </div>
               {settings.requirePin ? (
@@ -1048,33 +1052,33 @@ export default function AdminPage() {
                   title="Lock staff session"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  Lock
+                  {lang === 'ta' ? 'பூட்டு' : 'Lock'}
                 </button>
               ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <SyncStatusPill compact />
-              <div className="no-scrollbar flex w-full gap-1 overflow-x-auto rounded-2xl bg-[#FFF1EE] p-1 lg:w-auto">
+              <div className="flex w-full flex-wrap gap-1 rounded-2xl bg-[#FFF1EE] p-1 lg:w-auto">
                 {(
                   [
-                    ['overview', 'Overview & Z-Report', BarChart3],
-                    ['menu', `Menu (${menu.length})`, UtensilsCrossed],
-                    ['orders', `Bills (${filteredOrders.length})`, ReceiptText],
-                    ['marketing', `Promos & Loyalty (${customers.length})`, Users],
-                    ['settings', 'Settings & QR', Settings],
+                    ['overview', lang === 'ta' ? 'சுருக்கம் & Z-அறிக்கை' : 'Overview & Z-Report', BarChart3],
+                    ['menu', lang === 'ta' ? `மெனு (${menu.length})` : `Menu (${menu.length})`, UtensilsCrossed],
+                    ['orders', lang === 'ta' ? `பில்கள் (${filteredOrders.length})` : `Bills (${filteredOrders.length})`, ReceiptText],
+                    ['marketing', lang === 'ta' ? `சலுகை & கடன் (${customers.length})` : `Promos & Loyalty (${customers.length})`, Users],
+                    ['settings', lang === 'ta' ? 'அமைப்புகள் & QR' : 'Settings & QR', Settings],
                   ] as const
                 ).map(([id, label, Icon]) => (
                   <button
                     key={id}
                     onClick={() => setTab(id)}
-                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition sm:px-3 sm:py-2 ${
                       tab === id
                         ? 'bg-[#C30B12] text-white'
                         : 'text-[#5C3A3D] hover:text-[#1B1112]'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
                     {label}
                   </button>
                 ))}
@@ -1089,7 +1093,7 @@ export default function AdminPage() {
                   title="Lock staff session"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  Lock
+                  {lang === 'ta' ? 'பூட்டு' : 'Lock'}
                 </button>
               ) : null}
             </div>
@@ -1098,23 +1102,23 @@ export default function AdminPage() {
           {/* Date Range Bar */}
           {!loading && (tab === 'overview' || tab === 'orders') ? (
             <div className="mt-4 flex flex-col gap-2.5 rounded-2xl border border-[#F1D8D6] bg-white px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 shrink-0 text-xs font-bold uppercase text-[#6B4C4E]">
-                  Period:
+                  {lang === 'ta' ? 'காலம்:' : 'Period:'}
                 </span>
                 {(
                   [
-                    ['today', 'Today'],
-                    ['yesterday', 'Yesterday'],
-                    ['7d', 'Last 7 Days'],
-                    ['all', 'All Time'],
-                    ['custom', 'Custom'],
+                    ['today', lang === 'ta' ? 'இன்று' : 'Today'],
+                    ['yesterday', lang === 'ta' ? 'நேற்று' : 'Yesterday'],
+                    ['7d', lang === 'ta' ? '7 நாட்கள்' : 'Last 7 Days'],
+                    ['all', lang === 'ta' ? 'அனைத்தும்' : 'All Time'],
+                    ['custom', lang === 'ta' ? 'தேதி தேர்வு' : 'Custom'],
                   ] as const
                 ).map(([preset, label]) => (
                   <button
                     key={preset}
                     onClick={() => setDatePreset(preset)}
-                    className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                    className={`rounded-xl px-2.5 py-1.5 text-xs font-bold transition sm:px-3 ${
                       datePreset === preset
                         ? 'bg-[#C30B12] text-white'
                         : 'bg-[#FFF8F6] text-[#5C3A3D] hover:bg-[#FFF1EE]'
@@ -1945,37 +1949,38 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-3xl border border-[#F1D8D6] bg-white">
+              <div className="min-w-0 w-full overflow-x-auto rounded-3xl border border-[#F1D8D6] bg-white">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-[#FFF1EE] bg-[#FFF8F6] text-[11px] font-bold uppercase tracking-wider text-[#6B4C4E]">
                     <tr>
-                      <th className="px-4 py-3">Item</th>
-                      <th className="px-4 py-3">Section</th>
-                      <th className="px-4 py-3">Price</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Verification / Tags</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
+                      <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Item</th>
+                      <th className="hidden px-2.5 py-2.5 md:table-cell sm:px-4 sm:py-3">Section</th>
+                      <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Price</th>
+                      <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Status</th>
+                      <th className="hidden px-2.5 py-2.5 sm:table-cell sm:px-4 sm:py-3">Verification / Tags</th>
+                      <th className="px-2.5 py-2.5 text-right sm:px-4 sm:py-3">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F9E4E2]">
                     {filteredMenu.map((item) => (
                       <tr key={item.id} className="hover:bg-[#FFF8F6]/50">
-                        <td className="px-4 py-3">
+                        <td className="px-2.5 py-2.5 sm:px-4 sm:py-3">
                           <div className="flex items-center gap-2">
                             <DietaryDot dietary={item.dietary} />
                             <div>
                               <span className="font-bold text-[#1B1112]">{item.name}</span>
+                              <div className="text-[10px] text-[#916E71] md:hidden">{item.section}</div>
                               {item.nameTa ? (
                                 <div className="text-[11px] text-[#6B4C4E]">{item.nameTa}</div>
                               ) : null}
                             </div>
                             {item.featured ? (
-                              <Star className="h-3.5 w-3.5 fill-[#FAC50F] text-[#F7941D]" />
+                              <Star className="h-3.5 w-3.5 shrink-0 fill-[#FAC50F] text-[#F7941D]" />
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-[#5C3A3D]">{item.section}</td>
-                        <td className="px-4 py-3 font-mono font-bold text-[#C30B12]">
+                        <td className="hidden px-2.5 py-2.5 text-[#5C3A3D] md:table-cell sm:px-4 sm:py-3">{item.section}</td>
+                        <td className="px-2.5 py-2.5 font-mono font-bold text-[#C30B12] sm:px-4 sm:py-3">
                           <div>{formatINR(item.price)}</div>
                           {item.costPrice !== null && item.costPrice !== undefined ? (
                             <div className="text-[10px] font-normal text-emerald-700">
@@ -1983,7 +1988,7 @@ export default function AdminPage() {
                             </div>
                           ) : null}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-2.5 py-2.5 sm:px-4 sm:py-3">
                           <div className="flex flex-col items-start gap-1">
                             <button
                               onClick={() =>
@@ -2004,7 +2009,7 @@ export default function AdminPage() {
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="hidden px-2.5 py-2.5 sm:table-cell sm:px-4 sm:py-3">
                           {!item.verified ? (
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="rounded-md bg-[#FFEBD2] px-2 py-0.5 text-[10px] font-bold text-[#5C1A00]">
@@ -2098,16 +2103,16 @@ export default function AdminPage() {
                 </button>
               </div>
 
-              <div className="overflow-x-auto rounded-3xl border border-[#F1D8D6] bg-white">
+              <div className="min-w-0 w-full overflow-x-auto rounded-3xl border border-[#F1D8D6] bg-white">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-[#FFF1EE] bg-[#FFF8F6] text-[11px] font-bold uppercase tracking-wider text-[#6B4C4E]">
                     <tr>
-                      <th className="px-4 py-3">Token &amp; Date</th>
-                      <th className="px-4 py-3">Guest / Source</th>
-                      <th className="px-4 py-3">Items &amp; Notes</th>
-                      <th className="px-4 py-3">Total</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">Bill</th>
+                      <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Token &amp; Date</th>
+                      <th className="hidden px-2.5 py-2.5 sm:table-cell sm:px-4 sm:py-3">Guest / Source</th>
+                      <th className="hidden px-2.5 py-2.5 md:table-cell sm:px-4 sm:py-3">Items &amp; Notes</th>
+                      <th className="px-2.5 py-2.5 sm:px-4 sm:py-3">Total</th>
+                      <th className="hidden px-2.5 py-2.5 sm:table-cell sm:px-4 sm:py-3">Status</th>
+                      <th className="px-2.5 py-2.5 text-right sm:px-4 sm:py-3">Bill</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F9E4E2]">
@@ -2120,15 +2125,18 @@ export default function AdminPage() {
                     ) : (
                       filteredOrders.map((o) => (
                         <tr key={o.id} className="hover:bg-[#FFF8F6]/50">
-                          <td className="px-4 py-3">
+                          <td className="px-2.5 py-2.5 sm:px-4 sm:py-3">
                             <div className="font-mono font-bold text-[#1B1112]">
                               #{o.tokenNumber} &bull; {o.id}
                             </div>
                             <div className="text-[11px] text-[#916E71]">
                               {formatDateTime(o.createdAt)}
                             </div>
+                            <div className="mt-0.5 text-[10px] font-semibold text-[#5C3A3D] sm:hidden">
+                              {o.customerName} &bull; {o.status}
+                            </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="hidden px-2.5 py-2.5 sm:table-cell sm:px-4 sm:py-3">
                             <div className="font-semibold text-[#1B1112]">
                               {o.customerName}
                               {o.tableLabel ? ` (${o.tableLabel})` : ''}
@@ -2138,7 +2146,7 @@ export default function AdminPage() {
                               {o.promoCode ? ` • ${o.promoCode}` : ''}
                             </div>
                           </td>
-                          <td className="max-w-xs px-4 py-3">
+                          <td className="hidden max-w-xs px-2.5 py-2.5 md:table-cell sm:px-4 sm:py-3">
                             <div className="space-y-0.5 text-[#5C3A3D]">
                               {o.items.map((i, idx) => (
                                 <div key={idx}>
@@ -2154,7 +2162,7 @@ export default function AdminPage() {
                               ))}
                             </div>
                           </td>
-                          <td className="px-4 py-3 font-mono font-bold text-[#C30B12]">
+                          <td className="px-2.5 py-2.5 font-mono font-bold text-[#C30B12] sm:px-4 sm:py-3">
                             <div>{formatINR(o.total)}</div>
                             <div className="text-[10px] font-semibold uppercase text-[#6B4C4E]">
                               {o.paymentStatus === 'paid'
@@ -2162,15 +2170,15 @@ export default function AdminPage() {
                                 : 'Unpaid'}
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="hidden px-2.5 py-2.5 sm:table-cell sm:px-4 sm:py-3">
                             <span className="rounded-full bg-[#FFF1EE] px-2.5 py-1 text-[10px] font-bold uppercase text-[#C30B12]">
                               {o.status}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-2.5 py-2.5 text-right sm:px-4 sm:py-3">
                             <button
                               onClick={() => setReceiptOrder(o)}
-                              className="inline-flex items-center gap-1 rounded-xl border border-[#ECCACA] bg-white px-3 py-1.5 text-[11px] font-bold text-[#1B1112] hover:bg-[#FFF8F6]"
+                              className="inline-flex items-center gap-1 rounded-xl border border-[#ECCACA] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#1B1112] hover:bg-[#FFF8F6] sm:px-3"
                             >
                               <Printer className="h-3.5 w-3.5" />
                               Receipt
@@ -3180,7 +3188,8 @@ export default function AdminPage() {
         </div>
       </PinGate>
 
-      {/* Dedicated Print-Only Output for Z-Report & QR Poster */}
+      {/* Dedicated Print-Only Output for Z-Report & QR Poster (suppressed when Receipt modal open) */}
+      {!receiptOrder ? (
       <div className="print-only-receipt hidden" data-paper={settings.paperWidth ?? '58mm'}>
         {printArtifact === 'zreport' ? (
           <div className="space-y-2 font-mono text-[11px] leading-relaxed">
@@ -3259,6 +3268,7 @@ export default function AdminPage() {
           </div>
         )}
       </div>
+      ) : null}
 
       {/* Add / Edit Menu Item Modal */}
       {editingItem ? (

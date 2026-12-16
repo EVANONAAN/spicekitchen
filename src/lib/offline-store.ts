@@ -391,6 +391,7 @@ export interface OfflineCreateOrderPayload {
   orderNote?: string;
   discount?: number;
   promoCode?: string;
+  comboIds?: string[];
   applyLoyaltyReward?: boolean;
   paymentStatus?: PaymentStatus;
   paymentMethod?: PaymentMethod;
@@ -436,6 +437,9 @@ export async function createOrderOfflineAware(
     const cachedOrders = await getCachedSnapshot<Order[]>('orders', []);
     const offlineOrders = await getCachedSnapshot<Order[]>('offline_orders', []);
     const cachedMenu = await getCachedSnapshot<MenuItem[]>('menu', createSeedMenu());
+    const cachedPromos = await getCachedSnapshot<PromoCode[]>('promos', []);
+    const cachedCombos = await getCachedSnapshot<ComboBundle[]>('combos', createSeedCombos());
+    const cachedCustomers = await getCachedSnapshot<CustomerLoyalty[]>('customers', []);
 
     const counterKey = 'sk_offline_counter';
     let offSeq = 1;
@@ -451,7 +455,54 @@ export async function createOrderOfflineAware(
       settings.parcelChargeEnabled && (payload.orderType ?? 'dine-in') === 'takeaway'
         ? Math.max(0, Number(settings.parcelChargePerOrder ?? 0))
         : 0;
-    const discount = Math.max(0, Math.min(subtotal, Number(payload.discount ?? 0)));
+    const manualDiscount = Math.max(0, Math.min(subtotal, Number(payload.discount ?? 0)));
+
+    // Compute cached promo discount offline
+    let promoDiscount = 0;
+    const cleanPromo = payload.promoCode?.trim().toUpperCase();
+    if (cleanPromo) {
+      const p = cachedPromos.find((x) => x.code === cleanPromo && x.active);
+      if (p && subtotal >= p.minOrder) {
+        promoDiscount =
+          p.discountType === 'percent'
+            ? Math.round((subtotal * p.discountValue) / 100)
+            : Math.round(p.discountValue);
+      }
+    }
+
+    // Compute cached combo discount offline
+    let comboDiscount = 0;
+    if (Array.isArray(payload.comboIds) && payload.comboIds.length > 0) {
+      const remByName = new Map<string, number>();
+      for (const it of payload.items) {
+        const k = it.name.trim().toLowerCase();
+        remByName.set(k, (remByName.get(k) ?? 0) + it.qty);
+      }
+      for (const cid of payload.comboIds) {
+        const cb = cachedCombos.find((c) => c.id === cid && c.active);
+        if (!cb || cb.originalPrice <= cb.price) continue;
+        if (cb.items.every((req) => (remByName.get(req.name.trim().toLowerCase()) ?? 0) >= req.qty)) {
+          for (const req of cb.items) {
+            const k = req.name.trim().toLowerCase();
+            remByName.set(k, (remByName.get(k) ?? 0) - req.qty);
+          }
+          comboDiscount += cb.originalPrice - cb.price;
+        }
+      }
+    }
+
+    // Compute cached loyalty free-chai discount offline
+    let loyaltyDiscount = 0;
+    const digits = (payload.customerPhone ?? '').replace(/\D/g, '').slice(-10);
+    if (payload.applyLoyaltyReward && digits.length === 10) {
+      const cust = cachedCustomers.find((c) => c.phone === digits);
+      if (cust && cust.visits - cust.rewardsRedeemed * 10 >= 10) {
+        const teas = payload.items.filter((i) => i.section === 'Tea');
+        loyaltyDiscount = teas.length > 0 ? Math.min(...teas.map((t) => t.price)) : Math.min(25, subtotal);
+      }
+    }
+
+    const discount = Math.min(subtotal, manualDiscount + promoDiscount + comboDiscount + loyaltyDiscount);
     const total = Math.max(0, Math.round((subtotal - discount + parcelCharge) * 100) / 100);
     const now = new Date().toISOString();
     const localId = `LOCAL-${String(offSeq).padStart(3, '0')}`;

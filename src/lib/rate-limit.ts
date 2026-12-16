@@ -1,5 +1,17 @@
 const buckets = new Map<string, number[]>();
 
+export function isRateLimited(
+  key: string,
+  limit = 20,
+  windowMs = 60_000
+): boolean {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const timestamps = (buckets.get(key) ?? []).filter((t) => t > cutoff);
+  buckets.set(key, timestamps);
+  return timestamps.length >= limit;
+}
+
 export function checkRateLimit(
   key: string,
   limit = 20,
@@ -24,6 +36,10 @@ export function checkRateLimit(
   }
 
   return { allowed: true, remaining: limit - timestamps.length };
+}
+
+export function clearRateLimit(key: string): void {
+  buckets.delete(key);
 }
 
 export function getClientIp(req: Request): string {

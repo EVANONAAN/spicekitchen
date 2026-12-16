@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { metric } from '@vercel/functions';
-import { requireRoleResponse } from '@/lib/auth';
+import { getAuthorizedRole, requireRoleResponse } from '@/lib/auth';
 import { getSettings, listMenuItems, updateOrder } from '@/lib/db';
 import type {
   OrderItem,
@@ -49,11 +49,17 @@ export async function PATCH(
 
     let normalizedItems: OrderItem[] | undefined;
     if (Array.isArray(body.items) && body.items.length > 0) {
+      const role = getAuthorizedRole(
+        req,
+        settings.staffPin,
+        settings.ownerPin,
+        settings.requirePin
+      );
       const menu = await listMenuItems();
       const menuById = new Map(menu.map((m) => [m.id, m]));
       normalizedItems = [];
       for (const raw of body.items) {
-        const qty = Math.max(1, Math.round(Number(raw.qty ?? 1)));
+        const qty = Math.min(50, Math.max(1, Math.round(Number(raw.qty ?? 1))));
         const matched = raw.menuItemId ? menuById.get(raw.menuItemId) : undefined;
         if (matched) {
           normalizedItems.push({
@@ -66,6 +72,12 @@ export async function PATCH(
             customNote: raw.customNote?.trim() || undefined,
           });
         } else if (raw.name?.trim() && raw.price !== undefined) {
+          if (role !== 'owner') {
+            return NextResponse.json(
+              { error: 'Only catalog menu items can be edited by staff (Owner PIN required for custom prices).' },
+              { status: 403 }
+            );
+          }
           normalizedItems.push({
             menuItemId: raw.menuItemId || `custom-${Date.now()}`,
             name: raw.name.trim(),
@@ -76,6 +88,9 @@ export async function PATCH(
             customNote: raw.customNote?.trim() || undefined,
           });
         }
+      }
+      if (normalizedItems.length === 0) {
+        return NextResponse.json({ error: 'At least one valid item is required' }, { status: 400 });
       }
     }
 

@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="h-full antialiased">
+    <html lang="en" className="h-full overflow-x-hidden antialiased">
       <body className="relative min-h-full overflow-x-hidden bg-[#FFF8F6] text-[#1B1112] font-sans selection:bg-[#FAC50F]/45 selection:text-[#1B1112]">
         <PwaInit />
         <div className="relative z-10 min-h-full overflow-x-clip">{children}</div>

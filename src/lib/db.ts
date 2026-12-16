@@ -1021,9 +1021,18 @@ export async function updateSettings(patch: Partial<ShopSettings>): Promise<Shop
   });
 }
 
+export class OutOfStockError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OutOfStockError';
+  }
+}
+
 export async function listOrders(
   limit = 200,
-  scope: 'all' | 'active' = 'all'
+  scope: 'all' | 'active' = 'all',
+  from?: string,
+  to?: string
 ): Promise<Order[]> {
   if (getDatabaseUrl()) {
     await ensurePgSchema();
@@ -1038,6 +1047,15 @@ export async function listOrders(
       `;
       return rows.map(mapPgOrder);
     }
+    if (from && to) {
+      const rows = await sql`
+        SELECT * FROM sk_orders
+        WHERE created_at >= ${from} AND created_at <= ${to}
+        ORDER BY created_at DESC
+        LIMIT ${limit}
+      `;
+      return rows.map(mapPgOrder);
+    }
     const rows = await sql`
       SELECT * FROM sk_orders
       ORDER BY created_at DESC
@@ -1047,7 +1065,7 @@ export async function listOrders(
   }
 
   const state = await readLocalState();
-  const sorted = [...state.orders].sort(
+  let sorted = [...state.orders].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
   if (scope === 'active') {
@@ -1061,6 +1079,14 @@ export async function listOrders(
           (o.status === 'completed' && new Date(o.updatedAt).getTime() > cutoff)
       )
       .slice(0, limit);
+  }
+  if (from) {
+    const fMs = new Date(from).getTime();
+    if (Number.isFinite(fMs)) sorted = sorted.filter((o) => new Date(o.createdAt).getTime() >= fMs);
+  }
+  if (to) {
+    const tMs = new Date(to).getTime();
+    if (Number.isFinite(tMs)) sorted = sorted.filter((o) => new Date(o.createdAt).getTime() <= tMs);
   }
   return sorted.slice(0, limit);
 }
@@ -1128,6 +1154,40 @@ function computeLoyaltyTeaDiscount(items: OrderItem[]): number {
   return Math.min(25, items.reduce((s, i) => s + i.price * i.qty, 0));
 }
 
+function computeVerifiedComboDiscount(
+  combos: ComboBundle[],
+  comboIds: string[] | undefined,
+  items: OrderItem[]
+): number {
+  if (!Array.isArray(comboIds) || comboIds.length === 0) return 0;
+  const remainingByName = new Map<string, number>();
+  for (const item of items) {
+    const key = item.name.trim().toLowerCase();
+    remainingByName.set(key, (remainingByName.get(key) ?? 0) + item.qty);
+  }
+  let savings = 0;
+  for (const cid of comboIds) {
+    const combo = combos.find((c) => c.id === cid && c.active);
+    if (!combo || combo.originalPrice <= combo.price) continue;
+    let canSatisfy = true;
+    for (const req of combo.items) {
+      const k = req.name.trim().toLowerCase();
+      if ((remainingByName.get(k) ?? 0) < req.qty) {
+        canSatisfy = false;
+        break;
+      }
+    }
+    if (canSatisfy) {
+      for (const req of combo.items) {
+        const k = req.name.trim().toLowerCase();
+        remainingByName.set(k, (remainingByName.get(k) ?? 0) - req.qty);
+      }
+      savings += Math.max(0, combo.originalPrice - combo.price);
+    }
+  }
+  return savings;
+}
+
 export interface CreateOrderInput {
   clientRequestId?: string;
   customerName?: string;
@@ -1139,6 +1199,7 @@ export interface CreateOrderInput {
   orderNote?: string;
   discount?: number;
   promoCode?: string;
+  comboIds?: string[];
   applyLoyaltyReward?: boolean;
   paymentStatus?: PaymentStatus;
   paymentMethod?: PaymentMethod;
@@ -1213,10 +1274,12 @@ export async function createOrder(
       }
     }
     const loyaltyDiscount = loyaltyEligible ? computeLoyaltyTeaDiscount(input.items) : 0;
+    const comboList = input.comboIds?.length ? await listCombos() : [];
+    const comboDiscount = computeVerifiedComboDiscount(comboList, input.comboIds, input.items);
 
     const totalDiscount = Math.min(
       subtotal,
-      manualDiscount + promoDiscount + loyaltyDiscount
+      manualDiscount + promoDiscount + loyaltyDiscount + comboDiscount
     );
     const netAmount = Math.max(0, subtotal - totalDiscount) + parcelCharge;
     const taxRate = 0;
@@ -1226,6 +1289,48 @@ export async function createOrder(
       source === 'swiggy' || source === 'zomato'
         ? Math.round(total * ((settings.aggregatorCommissionPct || 0) / 100) * 100) / 100
         : 0;
+
+    // Atomically claim batch stock BEFORE inserting order or allocating token
+    const decremented: Array<{ id: string; qty: number }> = [];
+    try {
+      for (const [menuItemId, orderedQty] of qtyByItemId.entries()) {
+        const itemRows = await sql`
+          SELECT id, name, daily_stock FROM sk_menu_items WHERE id = ${menuItemId} LIMIT 1
+        `;
+        const meta = itemRows[0];
+        if (meta && meta.daily_stock !== null && Number(meta.daily_stock) > 0) {
+          const updatedStock = await sql`
+            UPDATE sk_menu_items
+            SET
+              remaining_stock = COALESCE(remaining_stock, daily_stock) - ${orderedQty},
+              available = CASE
+                WHEN (COALESCE(remaining_stock, daily_stock) - ${orderedQty}) <= 0 THEN FALSE
+                ELSE available
+              END
+            WHERE id = ${menuItemId}
+              AND daily_stock IS NOT NULL
+              AND daily_stock > 0
+              AND COALESCE(remaining_stock, daily_stock) >= ${orderedQty}
+            RETURNING id
+          `;
+          if (updatedStock.length === 0) {
+            throw new OutOfStockError(`${String(meta.name)} does not have enough stock left today.`);
+          }
+          decremented.push({ id: menuItemId, qty: orderedQty });
+        }
+      }
+    } catch (stockErr) {
+      for (const prev of decremented) {
+        await sql`
+          UPDATE sk_menu_items
+          SET
+            remaining_stock = LEAST(daily_stock, COALESCE(remaining_stock, 0) + ${prev.qty}),
+            available = TRUE
+          WHERE id = ${prev.id} AND daily_stock IS NOT NULL AND daily_stock > 0
+        `.catch(() => {});
+      }
+      throw stockErr;
+    }
 
     const counterRows = await sql`
       INSERT INTO sk_counters (id, value)
@@ -1267,22 +1372,6 @@ export async function createOrder(
       )
       RETURNING *
     `;
-
-    // Decrement batch stock for finite items & auto-disable when 0
-    for (const [menuItemId, orderedQty] of qtyByItemId.entries()) {
-      await sql`
-        UPDATE sk_menu_items
-        SET
-          remaining_stock = GREATEST(0, COALESCE(remaining_stock, daily_stock) - ${orderedQty}),
-          available = CASE
-            WHEN GREATEST(0, COALESCE(remaining_stock, daily_stock) - ${orderedQty}) <= 0 THEN FALSE
-            ELSE available
-          END
-        WHERE id = ${menuItemId}
-          AND daily_stock IS NOT NULL
-          AND daily_stock > 0
-      `;
-    }
 
     if (appliedPromoCode && promoDiscount > 0) {
       await sql`
@@ -1344,9 +1433,11 @@ export async function createOrder(
     );
     const loyaltyDiscount = loyaltyEligible ? computeLoyaltyTeaDiscount(input.items) : 0;
 
+    const comboDiscount = computeVerifiedComboDiscount(state.combos, input.comboIds, input.items);
+
     const totalDiscount = Math.min(
       subtotal,
-      manualDiscount + promoDiscount + loyaltyDiscount
+      manualDiscount + promoDiscount + loyaltyDiscount + comboDiscount
     );
     const netAmount = Math.max(0, subtotal - totalDiscount) + parcelCharge;
     const taxRate = 0;
@@ -1356,6 +1447,21 @@ export async function createOrder(
       source === 'swiggy' || source === 'zomato'
         ? Math.round(total * ((settings.aggregatorCommissionPct || 0) / 100) * 100) / 100
         : 0;
+
+    // Atomically validate finite stock inside serialized local-state lock BEFORE mutating
+    for (const item of state.menu) {
+      if (item.dailyStock && item.dailyStock > 0) {
+        const orderedQty = qtyByItemId.get(item.id) ?? 0;
+        if (orderedQty > 0) {
+          const currentRem = item.remainingStock ?? item.dailyStock;
+          if (!item.available || currentRem < orderedQty) {
+            throw new OutOfStockError(
+              `Only ${Math.max(0, currentRem)} left for ${item.name} today.`
+            );
+          }
+        }
+      }
+    }
 
     const tokenNumber = (state.dailyCounters[counterKey] ?? 0) + 1;
     state.dailyCounters[counterKey] = tokenNumber;
@@ -1519,10 +1625,17 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
         ? current.voiceAnnouncedCount + 1
         : current.voiceAnnouncedCount;
 
+    let nextPromoDiscount = current.promoDiscount ?? 0;
+    if (current.promoCode && Array.isArray(patch.items) && patch.items.length > 0) {
+      const pRows = await sql`SELECT * FROM sk_promos WHERE code = ${current.promoCode} LIMIT 1`;
+      const promoObj = pRows[0] ? mapPgPromo(pRows[0]) : null;
+      nextPromoDiscount = computePromoDiscount(promoObj, nextSubtotal);
+    }
+    const baseNonPromoDiscount = Math.max(0, current.discount - (current.promoDiscount ?? 0));
     const nextDiscount =
       patch.discount !== undefined
         ? Math.max(0, Math.min(nextSubtotal, Math.round(Number(patch.discount))))
-        : Math.min(nextSubtotal, current.discount);
+        : Math.min(nextSubtotal, baseNonPromoDiscount + nextPromoDiscount);
     const parcelCharge = current.parcelCharge ?? 0;
     const netAmount = Math.max(0, nextSubtotal - nextDiscount) + parcelCharge;
     const nextTaxAmount = 0;
@@ -1560,6 +1673,7 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
         payment_method = ${nextPaymentMethod},
         payment_split = ${nextSplit ? JSON.stringify(nextSplit) : null}::jsonb,
         discount = ${nextDiscount},
+        promo_discount = ${nextPromoDiscount},
         tax_amount = ${nextTaxAmount},
         total = ${nextTotal},
         aggregator_fee = ${nextAggregatorFee},
@@ -1589,11 +1703,13 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
       }
     }
 
-    // Roll back loyalty visits / rewards / khata on cancellation
+    // Roll back or sync loyalty visits / rewards / khata balance accurately
+    const wasUnpaidKhata = current.paymentMethod === 'khata' && current.paymentStatus !== 'paid';
+    const isUnpaidKhata = nextPaymentMethod === 'khata' && nextPaymentStatus !== 'paid';
+
     if (becomesCancelled && current.customerPhone) {
       const redeemDec = current.loyaltyRewardApplied ? 1 : 0;
-      const khataDec =
-        current.paymentMethod === 'khata' && current.paymentStatus !== 'paid' ? current.total : 0;
+      const khataDec = wasUnpaidKhata ? current.total : 0;
       await sql`
         UPDATE sk_customers
         SET
@@ -1603,15 +1719,32 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
           khata_balance = GREATEST(0, khata_balance - ${khataDec})
         WHERE phone = ${current.customerPhone}
       `;
-    } else if (
-      current.paymentMethod === 'khata' &&
-      current.paymentStatus !== 'paid' &&
-      nextPaymentStatus === 'paid' &&
-      attachedPhone
-    ) {
+    } else if (wasUnpaidKhata && !isUnpaidKhata && (current.customerPhone || attachedPhone)) {
+      const phoneTarget = attachedPhone || current.customerPhone;
       await sql`
         UPDATE sk_customers
         SET khata_balance = GREATEST(0, khata_balance - ${current.total})
+        WHERE phone = ${phoneTarget}
+      `;
+    } else if (!wasUnpaidKhata && isUnpaidKhata && attachedPhone) {
+      const phoneNewlyAdded = patch.customerPhone && attachedPhone !== current.customerPhone;
+      await sql`
+        INSERT INTO sk_customers (phone, name, visits, rewards_redeemed, total_spent, khata_balance, last_order_id, last_visit_at)
+        VALUES (${attachedPhone}, ${current.customerName}, 1, 0, ${nextTotal}, ${nextTotal}, ${id}, ${now})
+        ON CONFLICT (phone) DO UPDATE SET
+          visits = sk_customers.visits + ${phoneNewlyAdded ? 1 : 0},
+          total_spent = sk_customers.total_spent + ${phoneNewlyAdded ? nextTotal : Math.round((nextTotal - current.total) * 100) / 100},
+          khata_balance = GREATEST(0, sk_customers.khata_balance + ${nextTotal}),
+          last_order_id = EXCLUDED.last_order_id,
+          last_visit_at = EXCLUDED.last_visit_at
+      `;
+    } else if (wasUnpaidKhata && isUnpaidKhata && attachedPhone && nextTotal !== current.total) {
+      const delta = Math.round((nextTotal - current.total) * 100) / 100;
+      await sql`
+        UPDATE sk_customers
+        SET
+          khata_balance = GREATEST(0, khata_balance + ${delta}),
+          total_spent = GREATEST(0, total_spent + ${delta})
         WHERE phone = ${attachedPhone}
       `;
     } else if (
@@ -1619,14 +1752,12 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
       attachedPhone &&
       attachedPhone !== current.customerPhone
     ) {
-      const khataInc = nextPaymentMethod === 'khata' && nextPaymentStatus !== 'paid' ? nextTotal : 0;
       await sql`
         INSERT INTO sk_customers (phone, name, visits, rewards_redeemed, total_spent, khata_balance, last_order_id, last_visit_at)
-        VALUES (${attachedPhone}, ${current.customerName}, 1, 0, ${nextTotal}, ${khataInc}, ${id}, ${now})
+        VALUES (${attachedPhone}, ${current.customerName}, 1, 0, ${nextTotal}, 0, ${id}, ${now})
         ON CONFLICT (phone) DO UPDATE SET
           visits = sk_customers.visits + 1,
           total_spent = sk_customers.total_spent + ${nextTotal},
-          khata_balance = sk_customers.khata_balance + ${khataInc},
           last_order_id = EXCLUDED.last_order_id,
           last_visit_at = EXCLUDED.last_visit_at
       `;
@@ -1652,10 +1783,16 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
         ? current.voiceAnnouncedCount + 1
         : current.voiceAnnouncedCount;
 
+    let nextPromoDiscount = current.promoDiscount ?? 0;
+    if (current.promoCode && Array.isArray(patch.items) && patch.items.length > 0) {
+      const promoObj = state.promos.find((p) => p.code === current.promoCode) ?? null;
+      nextPromoDiscount = computePromoDiscount(promoObj, nextSubtotal);
+    }
+    const baseNonPromoDiscount = Math.max(0, current.discount - (current.promoDiscount ?? 0));
     const nextDiscount =
       patch.discount !== undefined
         ? Math.max(0, Math.min(nextSubtotal, Math.round(Number(patch.discount))))
-        : Math.min(nextSubtotal, current.discount);
+        : Math.min(nextSubtotal, baseNonPromoDiscount + nextPromoDiscount);
     const parcelCharge = current.parcelCharge ?? 0;
     const netAmount = Math.max(0, nextSubtotal - nextDiscount) + parcelCharge;
     const nextTaxAmount = 0;
@@ -1691,6 +1828,9 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
       }
     }
 
+    const wasUnpaidKhata = current.paymentMethod === 'khata' && current.paymentStatus !== 'paid';
+    const isUnpaidKhata = nextPaymentMethod === 'khata' && nextPaymentStatus !== 'paid';
+
     if (becomesCancelled && current.customerPhone) {
       const c = state.customers.find((x) => x.phone === current.customerPhone);
       if (c) {
@@ -1699,31 +1839,25 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
           c.rewardsRedeemed = Math.max(0, c.rewardsRedeemed - 1);
         }
         c.totalSpent = Math.max(0, c.totalSpent - current.total);
-        if (current.paymentMethod === 'khata' && current.paymentStatus !== 'paid') {
+        if (wasUnpaidKhata) {
           c.khataBalance = Math.max(0, (c.khataBalance ?? 0) - current.total);
         }
       }
-    } else if (
-      current.paymentMethod === 'khata' &&
-      current.paymentStatus !== 'paid' &&
-      nextPaymentStatus === 'paid' &&
-      attachedPhone
-    ) {
-      const c = state.customers.find((x) => x.phone === attachedPhone);
+    } else if (wasUnpaidKhata && !isUnpaidKhata && (current.customerPhone || attachedPhone)) {
+      const c = state.customers.find((x) => x.phone === (attachedPhone || current.customerPhone));
       if (c) {
         c.khataBalance = Math.max(0, (c.khataBalance ?? 0) - current.total);
       }
-    } else if (
-      patch.customerPhone &&
-      attachedPhone &&
-      attachedPhone !== current.customerPhone
-    ) {
-      const khataInc = nextPaymentMethod === 'khata' && nextPaymentStatus !== 'paid' ? nextTotal : 0;
+    } else if (!wasUnpaidKhata && isUnpaidKhata && attachedPhone) {
+      const phoneNewlyAdded = patch.customerPhone && attachedPhone !== current.customerPhone;
       const existingC = state.customers.find((x) => x.phone === attachedPhone);
       if (existingC) {
-        existingC.visits += 1;
-        existingC.totalSpent += nextTotal;
-        existingC.khataBalance = (existingC.khataBalance ?? 0) + khataInc;
+        if (phoneNewlyAdded) existingC.visits += 1;
+        existingC.totalSpent = Math.max(
+          0,
+          existingC.totalSpent + (phoneNewlyAdded ? nextTotal : nextTotal - current.total)
+        );
+        existingC.khataBalance = Math.max(0, (existingC.khataBalance ?? 0) + nextTotal);
         existingC.lastOrderId = id;
         existingC.lastVisitAt = now;
       } else {
@@ -1733,7 +1867,37 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
           visits: 1,
           rewardsRedeemed: 0,
           totalSpent: nextTotal,
-          khataBalance: khataInc,
+          khataBalance: nextTotal,
+          lastOrderId: id,
+          lastVisitAt: now,
+        });
+      }
+    } else if (wasUnpaidKhata && isUnpaidKhata && attachedPhone && nextTotal !== current.total) {
+      const delta = Math.round((nextTotal - current.total) * 100) / 100;
+      const c = state.customers.find((x) => x.phone === attachedPhone);
+      if (c) {
+        c.khataBalance = Math.max(0, (c.khataBalance ?? 0) + delta);
+        c.totalSpent = Math.max(0, c.totalSpent + delta);
+      }
+    } else if (
+      patch.customerPhone &&
+      attachedPhone &&
+      attachedPhone !== current.customerPhone
+    ) {
+      const existingC = state.customers.find((x) => x.phone === attachedPhone);
+      if (existingC) {
+        existingC.visits += 1;
+        existingC.totalSpent += nextTotal;
+        existingC.lastOrderId = id;
+        existingC.lastVisitAt = now;
+      } else {
+        state.customers.unshift({
+          phone: attachedPhone,
+          name: current.customerName,
+          visits: 1,
+          rewardsRedeemed: 0,
+          totalSpent: nextTotal,
+          khataBalance: 0,
           lastOrderId: id,
           lastVisitAt: now,
         });
@@ -1752,6 +1916,7 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
       paymentMethod: nextPaymentMethod,
       paymentSplit: patch.paymentSplit !== undefined ? patch.paymentSplit : current.paymentSplit,
       discount: nextDiscount,
+      promoDiscount: nextPromoDiscount,
       taxAmount: nextTaxAmount,
       total: nextTotal,
       aggregatorFee: nextAggregatorFee,

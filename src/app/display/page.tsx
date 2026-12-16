@@ -129,20 +129,20 @@ export default function TokenDisplayPage() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#160A0B] text-white">
+    <div className="flex min-h-screen w-full flex-col overflow-x-hidden bg-[#160A0B] text-white">
       {/* Display Header */}
-      <header className="border-b border-white/10 bg-[#C30B12] px-4 py-3 sm:px-8 sm:py-4">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#FAC50F] text-[#C30B12]">
-              <Coffee className="h-6 w-6" />
+      <header className="border-b border-white/10 bg-[#C30B12] px-3 py-3 sm:px-8 sm:py-4">
+        <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FAC50F] text-[#C30B12] sm:h-11 sm:w-11">
+              <Coffee className="h-5 w-5 sm:h-6 sm:w-6" />
             </span>
-            <div>
-              <h1 className="font-display text-xl font-bold tracking-wide text-white sm:text-2xl">
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-lg font-bold tracking-wide text-white sm:text-2xl">
                 {settings.shopName} &bull;{' '}
                 {lang === 'ta' ? 'டோக்கன் காட்சி திரை' : 'LIVE TOKEN DISPLAY'}
               </h1>
-              <p className="text-xs text-white/80">
+              <p className="truncate text-xs text-white/80">
                 {lang === 'ta'
                   ? 'தயாரானதும் உங்கள் டோக்கன் எண் இங்கே தோன்றும்'
                   : 'Watch your token move from Preparing to Now Serving'}
@@ -151,7 +151,7 @@ export default function TokenDisplayPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <SyncStatusPill />
+            <SyncStatusPill compact />
             <LanguageToggle dark />
             <button
               type="button"
@@ -160,20 +160,26 @@ export default function TokenDisplayPage() {
                 setAudioUnlocked(true);
                 speakOrder({ id: 'SK-101', tokenNumber: 1, customerName: 'Guest' } as Order);
               }}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
                 audioUnlocked
                   ? 'bg-emerald-600 text-white hover:bg-emerald-500'
                   : 'animate-pulse bg-[#FAC50F] text-[#1B1112] hover:bg-[#F7941D]'
               }`}
             >
               {audioUnlocked ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-              {audioUnlocked ? 'Voice Active' : 'Enable Voice'}
+              {audioUnlocked
+                ? lang === 'ta'
+                  ? 'குரல் தயார்'
+                  : 'Voice Active'
+                : lang === 'ta'
+                ? 'குரல் இயக்கு'
+                : 'Enable Voice'}
             </button>
             <Link
               href="/pos"
               className="rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20"
             >
-              POS
+              {lang === 'ta' ? 'பில்லிங்' : 'POS'}
             </Link>
           </div>
         </div>

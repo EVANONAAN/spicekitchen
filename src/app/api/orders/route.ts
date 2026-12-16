@@ -1,7 +1,13 @@
 import { NextResponse } from 'next/server';
 import { metric } from '@vercel/functions';
-import { isStaffAuthorized, requireRoleResponse } from '@/lib/auth';
-import { createOrder, getSettings, listMenuItems, listOrders } from '@/lib/db';
+import { getAuthorizedRole, isStaffAuthorized, requireRoleResponse } from '@/lib/auth';
+import {
+  createOrder,
+  getSettings,
+  listMenuItems,
+  listOrders,
+  OutOfStockError,
+} from '@/lib/db';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { isSectionOpenNow } from '@/lib/translations';
 import type {
@@ -28,11 +34,13 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const limitParam = Number(searchParams.get('limit') ?? '200');
-    const limit = Number.isFinite(limitParam) ? Math.min(500, Math.max(1, limitParam)) : 200;
+    const limit = Number.isFinite(limitParam) ? Math.min(2000, Math.max(1, limitParam)) : 200;
     const scope = searchParams.get('scope') === 'active' ? 'active' : 'all';
+    const from = searchParams.get('from') || undefined;
+    const to = searchParams.get('to') || undefined;
 
     const [orders, settings] = await Promise.all([
-      listOrders(limit, scope),
+      listOrders(limit, scope, from, to),
       getSettings(),
     ]);
     const isStaff = isStaffAuthorized(
@@ -80,6 +88,7 @@ export async function POST(req: Request) {
       orderNote?: string;
       discount?: number;
       promoCode?: string;
+      comboIds?: string[];
       applyLoyaltyReward?: boolean;
       paymentStatus?: PaymentStatus;
       paymentMethod?: PaymentMethod;
@@ -98,6 +107,13 @@ export async function POST(req: Request) {
       body.paymentStatus === 'paid' ||
       Number(body.discount ?? 0) > 0 ||
       (body.status !== undefined && body.status !== 'pending');
+
+    const role = getAuthorizedRole(
+      req,
+      settings.staffPin,
+      settings.ownerPin,
+      settings.requirePin
+    );
 
     if (staffPrivileged) {
       const denied = requireRoleResponse(req, settings, 'staff');
@@ -184,11 +200,24 @@ export async function POST(req: Request) {
           customNote: cleanCustomNote,
         });
       } else if (raw.name?.trim() && raw.price !== undefined) {
+        if (!staffPrivileged) {
+          return NextResponse.json(
+            { error: 'Invalid menu item: custom uncatalogued items are not allowed.' },
+            { status: 400 }
+          );
+        }
+        const customPrice = Math.max(0, Math.min(5000, Math.round(Number(raw.price))));
+        if (customPrice <= 0 && role !== 'owner') {
+          return NextResponse.json(
+            { error: 'Owner PIN required for zero-rupee custom items.' },
+            { status: 403 }
+          );
+        }
         normalizedItems.push({
           menuItemId: raw.menuItemId || `custom-${Date.now()}`,
           name: raw.name.trim().slice(0, 80),
           section: raw.section?.trim().slice(0, 50) || 'Counter Custom',
-          price: Math.max(0, Math.min(5000, Math.round(Number(raw.price)))),
+          price: customPrice,
           qty,
           notes: Array.isArray(raw.notes) ? raw.notes.slice(0, 10).map(String) : [],
           customNote: cleanCustomNote,
@@ -214,6 +243,7 @@ export async function POST(req: Request) {
       orderNote: body.orderNote?.slice(0, 200),
       discount: staffPrivileged ? body.discount : 0,
       promoCode: body.promoCode,
+      comboIds: Array.isArray(body.comboIds) ? body.comboIds.slice(0, 10).map(String) : undefined,
       applyLoyaltyReward: Boolean(body.applyLoyaltyReward),
       paymentStatus: staffPrivileged ? body.paymentStatus : 'unpaid',
       paymentMethod: staffPrivileged ? body.paymentMethod : null,
@@ -225,6 +255,9 @@ export async function POST(req: Request) {
     metric('orders.created', 1, { outcome: 'success', source });
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
+    if (error instanceof OutOfStockError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     metric('orders.created', 1, { outcome: 'error', source: 'unknown' });
     console.error('POST /api/orders error:', error);
     return NextResponse.json({ error: 'Failed to create order' }, { status: 500 });

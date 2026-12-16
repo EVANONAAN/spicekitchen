@@ -2,6 +2,7 @@
 
 import { Suspense, use, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
   ChefHat,
@@ -36,8 +37,11 @@ function TrackOrderContent({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
+  const router = useRouter();
   const [lang] = useAppLanguage();
   const [order, setOrder] = useState<Order | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [lookupInput, setLookupInput] = useState('');
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [claiming, setClaiming] = useState(false);
@@ -70,6 +74,7 @@ function TrackOrderContent({
   }
 
   const loadOrder = useCallback(async () => {
+    if (notFound) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       return;
     }
@@ -77,6 +82,11 @@ function TrackOrderContent({
       const res = await fetch(`/api/track/${encodeURIComponent(id)}?_t=${Date.now()}`, {
         cache: 'no-store',
       });
+      if (res.status === 404) {
+        setNotFound(true);
+        setOrder(null);
+        return;
+      }
       if (res.ok) {
         const data = (await res.json()) as { order: Order };
         setOrder(data.order);
@@ -84,13 +94,14 @@ function TrackOrderContent({
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, notFound]);
 
   useEffect(() => {
     const t = setTimeout(() => {
       void loadOrder();
       void fetchSettings().then(setSettings).catch(() => {});
     }, 0);
+    if (notFound) return () => clearTimeout(t);
     const timer = setInterval(() => {
       void loadOrder();
     }, 3000);
@@ -103,7 +114,7 @@ function TrackOrderContent({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [loadOrder]);
+  }, [loadOrder, notFound]);
 
   async function markUpiClaimed() {
     if (!order) return;
@@ -173,9 +184,45 @@ function TrackOrderContent({
             </h1>
             <p className="mt-2 text-xs text-[#6B4C4E]">
               {lang === 'ta'
-                ? 'உங்கள் ஆர்டர் எண்ணை சரிபார்க்கவும்.'
+                ? 'உங்கள் ஆர்டர் எண்ணை சரிபார்க்கவும் அல்லது கவுண்டரில் புதிய ஆர்டர் செய்யவும்.'
                 : 'Check your order ID or place a fresh order at the counter.'}
             </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const nextId = lookupInput.trim();
+                if (nextId) router.push(`/track/${encodeURIComponent(nextId)}`);
+              }}
+              className="mt-4 flex gap-2"
+            >
+              <input
+                type="text"
+                value={lookupInput}
+                onChange={(e) => setLookupInput(e.target.value)}
+                placeholder="SK-20261216-001"
+                className="flex-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-mono uppercase outline-none focus:border-[#C30B12]"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-[#C30B12] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
+              >
+                {lang === 'ta' ? 'தேடுக' : 'Track'}
+              </button>
+            </form>
+            <div className="mt-4 flex justify-center gap-2">
+              <Link
+                href="/kiosk"
+                className="rounded-xl bg-[#FAC50F] px-4 py-2 text-xs font-bold text-[#1B1112]"
+              >
+                {lang === 'ta' ? 'புதிய ஆர்டர் செய்க' : 'Place Fresh Order'}
+              </Link>
+              <Link
+                href="/"
+                className="rounded-xl border border-[#ECCACA] bg-white px-4 py-2 text-xs font-bold text-[#C30B12]"
+              >
+                {lang === 'ta' ? 'மெனு பார்க்க' : 'Back to Menu'}
+              </Link>
+            </div>
           </div>
         ) : (
           <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6 shadow-lg">

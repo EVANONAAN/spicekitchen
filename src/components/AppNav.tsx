@@ -45,27 +45,27 @@ export function AppNav({ shopName = 'SPICE KITCHEN' }: { shopName?: string }) {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 md:justify-end">
-          <nav className="no-scrollbar flex w-full items-center gap-1 overflow-x-auto rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3] md:w-auto">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 md:justify-end">
+          <nav className="grid w-full grid-cols-2 gap-1 rounded-2xl bg-[#FFF1EE] p-1 ring-1 ring-[#F5D6D3] sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             {NAV_ITEMS.map(({ href, label, labelTa, icon: Icon }) => {
               const active = pathname === href;
               return (
                 <Link
                   key={href}
                   href={href}
-                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition-all lg:px-3.5 lg:text-sm ${
+                  className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition-all sm:justify-start lg:px-3.5 lg:py-2 lg:text-sm ${
                     active
                       ? 'bg-[#C30B12] text-white shadow-sm'
                       : 'text-[#5C3A3D] hover:bg-white hover:text-[#C30B12]'
                   }`}
                 >
-                  <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#FAC50F]' : ''}`} />
-                  <span>{lang === 'ta' ? labelTa : label}</span>
+                  <Icon className={`h-3.5 w-3.5 shrink-0 lg:h-4 lg:w-4 ${active ? 'text-[#FAC50F]' : ''}`} />
+                  <span className="truncate">{lang === 'ta' ? labelTa : label}</span>
                 </Link>
               );
             })}
           </nav>
-          <div className="hidden md:block">
+          <div className="hidden shrink-0 md:block">
             <LanguageToggle />
           </div>
         </div>

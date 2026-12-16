@@ -5,6 +5,12 @@ import {
   STAFF_COOKIE_NAME,
 } from '@/lib/auth';
 import { getSettings } from '@/lib/db';
+import {
+  checkRateLimit,
+  clearRateLimit,
+  getClientIp,
+  isRateLimited,
+} from '@/lib/rate-limit';
 import type { StaffRole } from '@/lib/types';
 
 export async function GET(req: Request) {
@@ -32,6 +38,18 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    const failKey = `pin-fail:${ip}`;
+    if (isRateLimited(failKey, 5, 5 * 60_000)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Too many failed PIN attempts. Please wait 5 minutes and try again.',
+        },
+        { status: 429 }
+      );
+    }
+
     const body = (await req.json()) as { pin?: string; requiredRole?: StaffRole };
     const settings = await getSettings();
     const enteredPin = (body.pin ?? '').trim();
@@ -44,6 +62,7 @@ export async function POST(req: Request) {
       matchedRole = 'owner';
     } else if (enteredPin === settings.staffPin) {
       if (requiredRole === 'owner' && settings.ownerPin !== settings.staffPin) {
+        checkRateLimit(failKey, 5, 5 * 60_000);
         return NextResponse.json(
           {
             ok: false,
@@ -56,8 +75,11 @@ export async function POST(req: Request) {
     }
 
     if (!matchedRole) {
+      checkRateLimit(failKey, 5, 5 * 60_000);
       return NextResponse.json({ ok: false, error: 'Incorrect PIN' }, { status: 401 });
     }
+
+    clearRateLimit(failKey);
 
     const pinUsed = matchedRole === 'owner' ? settings.ownerPin : settings.staffPin;
     const token = createRoleSessionToken(pinUsed, matchedRole);

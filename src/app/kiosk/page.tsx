@@ -52,7 +52,12 @@ import {
   normalizeWhatsappDigits,
   useAppLanguage,
 } from '@/lib/i18n';
-import { DEFAULT_SETTINGS, getQuickNoteChips, SECTION_ORDER } from '@/lib/menu-seed';
+import {
+  DEFAULT_SETTINGS,
+  getQuickNoteChips,
+  isBeverageSection,
+  SECTION_ORDER,
+} from '@/lib/menu-seed';
 import {
   checkLoyaltyOfflineSafe,
   createOrderOfflineAware,
@@ -172,6 +177,7 @@ export default function KioskPage() {
     discount: number;
   } | null>(null);
   const [promoMsg, setPromoMsg] = useState('');
+  const [selectedComboIds, setSelectedComboIds] = useState<string[]>([]);
 
   const [orderType, setOrderType] = useState<OrderType>('dine-in');
   const [orderNote, setOrderNote] = useState('');
@@ -351,7 +357,15 @@ export default function KioskPage() {
     };
   }, [customerPhone]);
 
-  // Wake Lock management when Tablet Lock Mode is active
+  // Close Customization Modal on Escape key
+  useEffect(() => {
+    if (!customizingItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCustomizingItem(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [customizingItem]);
   useEffect(() => {
     let active = true;
     async function syncWakeLock() {
@@ -495,6 +509,36 @@ export default function KioskPage() {
     () => cart.reduce((sum, line) => sum + line.price * line.qty, 0),
     [cart]
   );
+
+  const { appliedComboIds, comboDiscountEst } = useMemo(() => {
+    if (selectedComboIds.length === 0 || cart.length === 0) {
+      return { appliedComboIds: [] as string[], comboDiscountEst: 0 };
+    }
+    const remByName = new Map<string, number>();
+    for (const line of cart) {
+      const k = line.name.trim().toLowerCase();
+      remByName.set(k, (remByName.get(k) ?? 0) + line.qty);
+    }
+    const validIds: string[] = [];
+    let savings = 0;
+    for (const cid of selectedComboIds) {
+      const combo = combos.find((c) => c.id === cid && c.active);
+      if (!combo || combo.originalPrice <= combo.price) continue;
+      const ok = combo.items.every(
+        (req) => (remByName.get(req.name.trim().toLowerCase()) ?? 0) >= req.qty
+      );
+      if (ok) {
+        for (const req of combo.items) {
+          const k = req.name.trim().toLowerCase();
+          remByName.set(k, (remByName.get(k) ?? 0) - req.qty);
+        }
+        validIds.push(cid);
+        savings += combo.originalPrice - combo.price;
+      }
+    }
+    return { appliedComboIds: validIds, comboDiscountEst: savings };
+  }, [selectedComboIds, combos, cart]);
+
   const loyaltyDiscountEst = useMemo(() => {
     if (!applyLoyaltyReward || !loyaltyStatus?.freeChaiAvailable || cart.length === 0) return 0;
     const teas = cart.filter((c) => c.section === 'Tea');
@@ -503,7 +547,10 @@ export default function KioskPage() {
   }, [applyLoyaltyReward, loyaltyStatus, cart, cartSubtotal]);
 
   const promoDiscount = appliedPromo ? Math.min(cartSubtotal, appliedPromo.discount) : 0;
-  const effectiveDiscount = Math.min(cartSubtotal, loyaltyDiscountEst + promoDiscount);
+  const effectiveDiscount = Math.min(
+    cartSubtotal,
+    loyaltyDiscountEst + promoDiscount + comboDiscountEst
+  );
   const parcelCharge =
     settings.parcelChargeEnabled && orderType === 'takeaway'
       ? Math.max(0, Number(settings.parcelChargePerOrder ?? 0))
@@ -658,20 +705,15 @@ export default function KioskPage() {
   function addComboToCart(combo: ComboBundle) {
     unlockAudio();
     setAudioUnlocked(true);
+    setSelectedComboIds((prev) => [...prev, combo.id]);
     setCart((prev) => {
       const next = [...prev];
-      const totalItemsQty = combo.items.reduce((s, x) => s + Math.max(1, x.qty), 0) || 1;
-      const fallbackUnit = Math.round((combo.price / totalItemsQty) * 100) / 100;
-      const scale = combo.originalPrice > 0 ? combo.price / combo.originalPrice : 1;
-
       for (const ci of combo.items) {
         const matched =
           (ci.menuItemId ? menuById.get(ci.menuItemId) : undefined) ??
           menu.find((m) => m.name.toLowerCase() === ci.name.toLowerCase());
         if (matched && !isItemOrderable(matched)) continue;
-        const unitPrice = matched
-          ? Math.max(1, Math.round(matched.price * scale))
-          : fallbackUnit;
+        const unitPrice = matched?.price ?? Math.round(combo.price / Math.max(1, combo.items.length));
         const itemId = matched?.id ?? ci.menuItemId ?? `combo-${combo.id}-${ci.name}`;
         const lineKey = `${itemId}__combo_${combo.id}`;
         const existingIdx = next.findIndex((l) => l.lineKey === lineKey);
@@ -779,6 +821,7 @@ export default function KioskPage() {
         paymentStatus: 'unpaid',
         source: 'kiosk',
         promoCode: appliedPromo?.code,
+        comboIds: appliedComboIds,
         applyLoyaltyReward,
         orderNote: orderNote.trim(),
         items: cart.map((item) => ({
@@ -797,6 +840,7 @@ export default function KioskPage() {
       setPlacedOrder(data.order);
       setPlacedLoyalty(data.customerLoyalty ?? null);
       setCart([]);
+      setSelectedComboIds([]);
       setCustomerName('');
       setCustomerPhone('');
       setLoyaltyStatus(null);
@@ -1133,7 +1177,13 @@ export default function KioskPage() {
                           onClick={() => openCustomizeModal(item)}
                           className="flex-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2.5 text-xs font-bold text-[#C30B12] transition hover:border-[#C30B12] hover:bg-[#FFF1EE]"
                         >
-                          {lang === 'ta' ? '+ விருப்பம் (சர்க்கரை/ஐஸ்)' : '+ Customize (Sugar/Ice/Note)'}
+                          {isBeverageSection(item.section)
+                            ? lang === 'ta'
+                              ? '+ விருப்பம் (சர்க்கரை/ஐஸ்)'
+                              : '+ Customize (Sugar/Ice/Note)'
+                            : lang === 'ta'
+                            ? '+ விருப்பம் (காரம்/பார்சல்)'
+                            : '+ Customize (Spice/Note)'}
                         </button>
                         <button
                           onClick={() => quickAdd(item)}
@@ -1170,7 +1220,11 @@ export default function KioskPage() {
                 </h2>
               </div>
               <span className="rounded-full bg-[#FFEBD2] px-3 py-0.5 font-mono text-xs font-bold text-[#8F2800]">
-                {cart.reduce((s, c) => s + c.qty, 0)} {lang === 'ta' ? 'பொருட்கள்' : 'items'}
+                {(() => {
+                  const totalQty = cart.reduce((s, c) => s + c.qty, 0);
+                  if (lang === 'ta') return `${totalQty} ${totalQty === 1 ? 'பொருள்' : 'பொருட்கள்'}`;
+                  return `${totalQty} ${totalQty === 1 ? 'item' : 'items'}`;
+                })()}
               </span>
             </div>
 
@@ -1179,7 +1233,7 @@ export default function KioskPage() {
                 <button
                   key={type}
                   onClick={() => setOrderType(type)}
-                  className={`rounded-xl py-2 text-xs font-bold capitalize transition ${
+                  className={`rounded-xl py-2 text-xs font-bold transition ${
                     orderType === type
                       ? 'bg-[#C30B12] text-white shadow-xs'
                       : 'text-[#6B4C4E] hover:text-[#1B1112]'
@@ -1187,10 +1241,10 @@ export default function KioskPage() {
                 >
                   {type === 'dine-in'
                     ? lang === 'ta'
-                      ? 'இங்கே சாப்பிட (Dine-In)'
+                      ? 'இங்கே சாப்பிட'
                       : 'Drink Here (Dine-In)'
                     : lang === 'ta'
-                    ? 'பார்சல் (Takeaway)'
+                    ? 'பார்சல்'
                     : 'Parcel (Takeaway)'}
                 </button>
               ))}
@@ -1251,7 +1305,9 @@ export default function KioskPage() {
             <div className="mt-4 max-h-56 space-y-2.5 overflow-y-auto pr-1">
               {cart.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#ECCACA] bg-[#FFF8F6]/60 p-6 text-center text-xs text-[#7D5B5E]">
-                  Tap any Tea, Chaat, or Snack to add it to your counter order.
+                  {lang === 'ta'
+                    ? 'உங்கள் ஆர்டரில் சேர்க்க டீ, சாட் அல்லது ஸ்நாக்ஸைத் தட்டவும்.'
+                    : 'Tap any Tea, Chaat, or Snack to add it to your counter order.'}
                 </div>
               ) : (
                 cart.map((line) => (
@@ -1352,7 +1408,7 @@ export default function KioskPage() {
                       type="text"
                       value={promoInput}
                       onChange={(e) => setPromoInput(e.target.value)}
-                      placeholder="Promo code (e.g. CHAI10)"
+                      placeholder={lang === 'ta' ? 'சலுகைக் குறியீடு (எ.கா. CHAI10)' : 'Promo code (e.g. CHAI10)'}
                       className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] py-2 pr-3 pl-8 text-xs font-semibold uppercase outline-none focus:border-[#C30B12]"
                     />
                   </div>
@@ -1361,7 +1417,7 @@ export default function KioskPage() {
                     onClick={() => void applyPromoCode()}
                     className="rounded-xl border border-[#C30B12] bg-white px-3 py-2 text-xs font-bold text-[#C30B12] hover:bg-[#FFF1EE]"
                   >
-                    Apply
+                    {lang === 'ta' ? 'பயன்படுத்து' : 'Apply'}
                   </button>
                 </div>
                 {promoMsg ? (
@@ -1378,7 +1434,7 @@ export default function KioskPage() {
                   type="text"
                   value={orderNote}
                   onChange={(e) => setOrderNote(e.target.value)}
-                  placeholder="Overall order note (optional)"
+                  placeholder={lang === 'ta' ? 'மொத்த ஆர்டர் குறிப்பு (விருப்பம்)' : 'Overall order note (optional)'}
                   className="w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2 text-xs text-[#1B1112] outline-none focus:border-[#C30B12] focus:bg-white"
                 />
               </div>
@@ -1443,8 +1499,12 @@ export default function KioskPage() {
           >
             <span className="flex items-center gap-2 text-xs font-bold sm:text-sm">
               <ShoppingBag className="h-4 w-4 text-[#FAC50F]" />
-              {cart.reduce((s, c) => s + c.qty, 0)} {lang === 'ta' ? 'பொருட்கள்' : 'items'} &bull;{' '}
-              <span className="font-mono text-[#FAC50F]">{formatINR(cartTotal)}</span>
+              {(() => {
+                const totalQty = cart.reduce((s, c) => s + c.qty, 0);
+                if (lang === 'ta') return `${totalQty} ${totalQty === 1 ? 'பொருள்' : 'பொருட்கள்'}`;
+                return `${totalQty} ${totalQty === 1 ? 'item' : 'items'}`;
+              })()}{' '}
+              &bull; <span className="font-mono text-[#FAC50F]">{formatINR(cartTotal)}</span>
             </span>
             <span className="rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-[#C30B12]">
               {lang === 'ta' ? 'பில் பார்க்க ↑' : 'Review & Order ↑'}
@@ -1474,6 +1534,7 @@ export default function KioskPage() {
               </div>
               <button
                 onClick={() => setCustomizingItem(null)}
+                aria-label="Close customization modal"
                 className="rounded-xl p-2 text-stone-500 hover:bg-stone-200/70"
               >
                 <X className="h-5 w-5" />
@@ -1482,10 +1543,13 @@ export default function KioskPage() {
 
             <div className="max-h-[70vh] space-y-5 overflow-y-auto p-6">
               <div className="flex items-center justify-between rounded-2xl border border-[#FFF1EE] bg-[#FFF8F6] px-4 py-3">
-                <span className="text-sm font-bold text-[#1B1112]">Quantity</span>
+                <span className="text-sm font-bold text-[#1B1112]">
+                  {lang === 'ta' ? 'அளவு' : 'Quantity'}
+                </span>
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => setModalQty((q) => Math.max(1, q - 1))}
+                    aria-label="Decrease quantity"
                     className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#ECCACA] bg-white text-[#1B1112]"
                   >
                     <Minus className="h-4 w-4" />
@@ -1493,6 +1557,7 @@ export default function KioskPage() {
                   <span className="w-6 text-center font-mono text-base font-bold">{modalQty}</span>
                   <button
                     onClick={() => setModalQty((q) => Math.min(50, q + 1))}
+                    aria-label="Increase quantity"
                     className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#ECCACA] bg-white text-[#1B1112]"
                   >
                     <Plus className="h-4 w-4" />
@@ -1502,7 +1567,9 @@ export default function KioskPage() {
 
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-[#6B4C4E]">
-                  Customize Preferences (Tap to Select)
+                  {lang === 'ta'
+                    ? 'விருப்பங்களைத் தேர்ந்தெடுக்கவும்'
+                    : 'Customize Preferences (Tap to Select)'}
                 </label>
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   {getQuickNoteChips(customizingItem.section).map((chip) => {

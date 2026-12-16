@@ -19,18 +19,17 @@ const GS = 0x1d;
 const LF = 0x0a;
 
 function encodeAscii(str: string): number[] {
+  const clean = str.replace(/₹/g, 'Rs.');
   const bytes: number[] = [];
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
+  for (let i = 0; i < clean.length; i++) {
+    const code = clean.charCodeAt(i);
     if (code >= 32 && code <= 126) {
       bytes.push(code);
-    } else if (code === 0x20b9) {
-      // ₹ -> Rs.
-      bytes.push(82, 115, 46);
     } else if (code === 10) {
       bytes.push(LF);
-    } else {
-      bytes.push(63);
+    } else if (code > 126) {
+      // Skip unsupported non-ASCII glyphs on thermal codepage instead of printing '?'
+      bytes.push(32);
     }
   }
   return bytes;
@@ -47,20 +46,46 @@ function padLine(left: string, right: string, width = 32): number[] {
   return line(`${l.slice(0, Math.max(0, width - r.length - 1))}${' '.repeat(spaces)}${r}`);
 }
 
-function formatEscPosTicket(
+/** Standard ESC/POS GS ( k Model 2 QR Code commands */
+function encodeEscPosQr(data: string): number[] {
+  const raw = encodeAscii(data);
+  if (raw.length === 0) return [];
+  const storeLen = raw.length + 3;
+  const pL = storeLen & 0xff;
+  const pH = (storeLen >> 8) & 0xff;
+  return [
+    // Select QR model 2
+    GS, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00,
+    // Module size 5
+    GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, 0x05,
+    // Error correction level M (49)
+    GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31,
+    // Store data in symbol storage
+    GS, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30,
+    ...raw,
+    // Print stored QR symbol
+    GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30,
+    LF,
+  ];
+}
+
+function formatSingleTicket(
   order: Order,
   settings: PublicShopSettings,
-  mode: 'bill' | 'kot'
-): Uint8Array {
+  mode: 'bill' | 'kot',
+  copyLabel?: string
+): number[] {
   const width = settings.paperWidth === '80mm' ? 42 : 32;
   const sep = '-'.repeat(width);
   const bytes: number[] = [];
 
-  // Initialize printer
   bytes.push(ESC, 0x40);
-  // Center align
   bytes.push(ESC, 0x61, 0x01);
-  // Double height + width bold for header
+
+  if (copyLabel) {
+    bytes.push(...line(copyLabel));
+  }
+
   bytes.push(ESC, 0x45, 0x01);
   bytes.push(GS, 0x21, 0x11);
   bytes.push(...line(mode === 'kot' ? 'KITCHEN KOT' : settings.shopName || 'SPICE KITCHEN'));
@@ -82,12 +107,23 @@ function formatEscPosTicket(
   bytes.push(GS, 0x21, 0x00);
   bytes.push(ESC, 0x45, 0x00);
 
-  // Left align details
   bytes.push(ESC, 0x61, 0x00);
   bytes.push(...line(sep));
   bytes.push(...line(`Order: ${order.id}`));
-  bytes.push(...line(`Type : ${order.orderType.toUpperCase()}${order.tableLabel ? ` (${order.tableLabel})` : ''}`));
-  bytes.push(...line(`Time : ${new Date(order.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`));
+  bytes.push(...line(`Guest: ${order.customerName.trim() || 'Guest'}`));
+  bytes.push(
+    ...line(
+      `Type : ${order.orderType.toUpperCase()}${order.tableLabel ? ` (${order.tableLabel})` : ''}`
+    )
+  );
+  bytes.push(
+    ...line(
+      `Time : ${new Date(order.createdAt).toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`
+    )
+  );
   bytes.push(...line(sep));
 
   for (const item of order.items) {
@@ -125,17 +161,55 @@ function formatEscPosTicket(
     bytes.push(...padLine('TOTAL', `Rs.${order.total.toFixed(0)}`, width));
     bytes.push(GS, 0x21, 0x00);
     bytes.push(ESC, 0x45, 0x00);
-    bytes.push(...line(`Payment: ${order.paymentStatus.toUpperCase()} (${(order.paymentMethod || 'cash').toUpperCase()})`));
+    bytes.push(
+      ...line(
+        `Payment: ${order.paymentStatus.toUpperCase()} (${(order.paymentMethod || 'cash').toUpperCase()})`
+      )
+    );
+    if (order.paymentMethod === 'split' && order.paymentSplit) {
+      const s = order.paymentSplit;
+      const parts = [
+        s.cash > 0 ? `Cash Rs.${s.cash}` : null,
+        s.upi > 0 ? `UPI Rs.${s.upi}` : null,
+        s.card > 0 ? `Card Rs.${s.card}` : null,
+      ]
+        .filter(Boolean)
+        .join(' + ');
+      if (parts) bytes.push(...line(`Split: ${parts}`));
+    }
+
+    if (settings.upiId && order.total > 0 && order.paymentStatus !== 'paid') {
+      const upiUri = `upi://pay?pa=${encodeURIComponent(settings.upiId)}&pn=${encodeURIComponent(
+        settings.shopName
+      )}&am=${order.total.toFixed(2)}&cu=INR&tn=${encodeURIComponent(order.id)}`;
+      bytes.push(...line(sep));
+      bytes.push(ESC, 0x61, 0x01);
+      bytes.push(...line(`Scan UPI: ${settings.upiId}`));
+      bytes.push(...encodeEscPosQr(upiUri));
+      bytes.push(ESC, 0x61, 0x00);
+    }
   }
 
   bytes.push(...line(sep));
   bytes.push(ESC, 0x61, 0x01);
   bytes.push(...line('Thank you! Visit again!'));
   bytes.push(LF, LF, LF);
-  // Partial paper cut
   bytes.push(GS, 0x56, 0x42, 0x00);
+  return bytes;
+}
 
-  return new Uint8Array(bytes);
+function formatEscPosTicket(
+  order: Order,
+  settings: PublicShopSettings,
+  mode: 'bill' | 'kot'
+): Uint8Array {
+  const copies = mode === 'bill' && settings.receiptCopies === 2 ? 2 : 1;
+  const allBytes: number[] = [];
+  allBytes.push(...formatSingleTicket(order, settings, mode));
+  if (copies === 2) {
+    allBytes.push(...formatSingleTicket(order, settings, mode, '--- COUNTER COPY ---'));
+  }
+  return new Uint8Array(allBytes);
 }
 
 export function isWebSerialSupported(): boolean {

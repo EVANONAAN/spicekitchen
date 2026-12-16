@@ -43,8 +43,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
-  // Navigation requests: network-first, fall back to cached route shell
-  if (req.mode === 'navigate') {
+  // App Router RSC soft-navigation fetches + Navigation requests: network-first, cached fallback
+  const isRscSoftNav = req.headers.get('rsc') === '1' || url.searchParams.has('_rsc');
+  if (req.mode === 'navigate' || isRscSoftNav) {
     event.respondWith(
       fetch(req)
         .then((res) => {

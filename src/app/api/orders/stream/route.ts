@@ -61,7 +61,7 @@ export async function GET(req: Request) {
           return;
         }
         void pushSnapshot();
-      }, 2500);
+      }, 4000);
 
       // Cleanly close after 50s so client EventSource reconnects well within Fluid Compute limits
       setTimeout(() => {

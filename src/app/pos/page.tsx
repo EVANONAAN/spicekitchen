@@ -44,6 +44,7 @@ import {
   isBeverageSection,
   SECTION_ORDER,
 } from '@/lib/menu-seed';
+import { getMenuName, getSectionName, useAppLanguage } from '@/lib/i18n';
 import {
   checkLoyaltyOfflineSafe,
   createOrderOfflineAware,
@@ -68,6 +69,7 @@ import type {
 import { playAttentionChime, unlockAudio } from '@/lib/voice';
 
 export default function PosPage() {
+  const [lang] = useAppLanguage();
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
@@ -660,27 +662,32 @@ export default function PosPage() {
       : '';
 
   return (
-    <div className={`min-h-screen bg-[#FFF8F6] ${activeTab === 'billing' && posCart.length > 0 ? 'pb-24 lg:pb-6' : 'pb-6'}`}>
+    <div
+      className={`min-h-screen w-full overflow-x-hidden bg-[#FFF8F6] ${
+        activeTab === 'billing' && posCart.length > 0 ? 'pb-24 lg:pb-6' : 'pb-6'
+      }`}
+    >
       <AppNav shopName={settings.shopName} />
 
       <PinGate title="Billing & Kitchen POS" requirePin={settings.requirePin}>
-        <div className="no-print mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
+        <div className="no-print mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6">
           {/* POS Header Bar */}
           <div className="flex flex-col gap-3 rounded-3xl border border-[#F1D8D6] bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <ChefHat className="h-5 w-5 shrink-0 text-[#C30B12]" />
-                <h1 className="font-display text-xl font-bold text-[#1B1112] sm:text-2xl">
-                  Team Kitchen &amp; Billing POS
+                <h1 className="font-display text-lg font-bold text-[#1B1112] sm:text-2xl">
+                  {lang === 'ta' ? 'சமையலறை & பில்லிங் POS' : 'Team Kitchen & Billing POS'}
                 </h1>
               </div>
               <p className="mt-0.5 text-xs text-[#6B4C4E]">
-                Real-time SSE + sync &bull; Click <strong>Notify Ready</strong> to trigger counter
-                voice call or print KOT slips.
+                {lang === 'ta'
+                  ? 'நேரடி ஒத்திசைவு • ஆர்டர் ரெடியானதும் குரல் அழைப்பைத் தட்டவும் அல்லது KOT அச்சிடவும்.'
+                  : 'Real-time SSE + sync • Click Notify Ready to trigger counter voice call or print KOT slips.'}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <SyncStatusPill compact />
               <Link
                 href="/display"
@@ -688,7 +695,7 @@ export default function PosPage() {
                 className="inline-flex items-center gap-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-bold text-[#9B080E] hover:bg-[#FFF1EE]"
               >
                 <Monitor className="h-3.5 w-3.5" />
-                Token TV
+                {lang === 'ta' ? 'டோக்கன் திரை' : 'Token TV'}
               </Link>
               <button
                 onClick={() => {
@@ -701,7 +708,13 @@ export default function PosPage() {
                     : 'bg-stone-100 text-stone-600'
                 }`}
               >
-                {kitchenDingEnabled ? 'Ding: ON' : 'Ding: OFF'}
+                {kitchenDingEnabled
+                  ? lang === 'ta'
+                    ? 'மணி: ஆன்'
+                    : 'Ding: ON'
+                  : lang === 'ta'
+                  ? 'மணி: ஆஃப்'
+                  : 'Ding: OFF'}
               </button>
 
               <button
@@ -709,52 +722,58 @@ export default function PosPage() {
                 className="flex items-center gap-1.5 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF1EE]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Sync
+                {lang === 'ta' ? 'ஒத்திசை' : 'Sync'}
               </button>
 
-              <div className="no-scrollbar flex w-full overflow-x-auto rounded-2xl bg-[#FFF1EE] p-1 sm:w-auto">
+              <div className="grid w-full grid-cols-2 gap-1 rounded-2xl bg-[#FFF1EE] p-1 sm:flex sm:w-auto">
                 <button
                   onClick={() => setActiveTab('queue')}
-                  className={`flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition sm:flex-initial sm:px-4 ${
+                  className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition sm:px-4 ${
                     activeTab === 'queue'
                       ? 'bg-[#C30B12] text-white'
                       : 'text-[#5C3A3D] hover:text-[#1B1112]'
                   }`}
                 >
-                  <BellRing className="h-4 w-4" />
-                  Order Queue ({counts.active + counts.ready})
+                  <BellRing className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'ta'
+                      ? `வரிசை (${counts.active + counts.ready})`
+                      : `Order Queue (${counts.active + counts.ready})`}
+                  </span>
                 </button>
                 <button
                   onClick={() => setActiveTab('billing')}
-                  className={`flex flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition sm:flex-initial sm:px-4 ${
+                  className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition sm:px-4 ${
                     activeTab === 'billing'
                       ? 'bg-[#C30B12] text-white'
                       : 'text-[#5C3A3D] hover:text-[#1B1112]'
                   }`}
                 >
-                  <ReceiptText className="h-4 w-4" />
-                  Quick Walk-In Bill
+                  <ReceiptText className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'ta' ? 'விரைவு பில்' : 'Quick Walk-In Bill'}
+                  </span>
                 </button>
               </div>
             </div>
           </div>
 
           {activeTab === 'queue' ? (
-            <div className="mt-5">
+            <div className="mt-5 min-w-0">
               <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-                <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+                <div className="flex flex-wrap gap-1.5">
                   {(
                     [
-                      ['active', `Kitchen Active (${counts.active})`],
-                      ['ready', `Ready / Called (${counts.ready})`],
-                      ['completed', `Completed (${counts.completed})`],
-                      ['all', `All (${orders.length})`],
+                      ['active', lang === 'ta' ? `செயலில் (${counts.active})` : `Kitchen Active (${counts.active})`],
+                      ['ready', lang === 'ta' ? `ரெடி (${counts.ready})` : `Ready / Called (${counts.ready})`],
+                      ['completed', lang === 'ta' ? `முடிந்தது (${counts.completed})` : `Completed (${counts.completed})`],
+                      ['all', lang === 'ta' ? `அனைத்தும் (${orders.length})` : `All (${orders.length})`],
                     ] as const
                   ).map(([key, label]) => (
                     <button
                       key={key}
                       onClick={() => setQueueFilter(key)}
-                      className={`shrink-0 whitespace-nowrap rounded-2xl px-3.5 py-2 text-xs font-bold transition sm:px-4 ${
+                      className={`rounded-2xl px-3 py-1.5 text-xs font-bold transition sm:px-4 sm:py-2 ${
                         queueFilter === key
                           ? 'bg-[#C30B12] text-white shadow-xs'
                           : 'border border-[#ECCACA] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
@@ -765,18 +784,18 @@ export default function PosPage() {
                   ))}
                 </div>
 
-                <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl border border-[#F1D8D6] bg-white p-1">
+                <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-[#F1D8D6] bg-white p-1">
                   {(
                     [
-                      ['all', 'All Stations'],
-                      ['beverages', 'Beverage Counter'],
-                      ['kitchen', 'Kitchen & Chaat'],
+                      ['all', lang === 'ta' ? 'அனைத்து பிரிவு' : 'All Stations'],
+                      ['beverages', lang === 'ta' ? 'பானங்கள் கவுண்டர்' : 'Beverage Counter'],
+                      ['kitchen', lang === 'ta' ? 'சமையலறை & சாட்' : 'Kitchen & Chaat'],
                     ] as const
                   ).map(([st, label]) => (
                     <button
                       key={st}
                       onClick={() => setStationFilter(st)}
-                      className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      className={`flex-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition sm:flex-initial sm:px-3 ${
                         stationFilter === st
                           ? 'bg-[#F7941D] text-white'
                           : 'text-[#5C3A3D] hover:bg-[#FFF8F6]'
@@ -1093,13 +1112,13 @@ export default function PosPage() {
             </div>
           ) : (
             /* QUICK WALK-IN BILLING TAB (Full Parity with Settlement + Presets) */
-            <div className="mt-6 grid gap-6 lg:grid-cols-12">
-              <div className="lg:col-span-7">
+            <div className="mt-6 grid min-w-0 gap-6 lg:grid-cols-12">
+              <div className="min-w-0 lg:col-span-7">
                 {/* 1-Tap Regular Combo Presets */}
                 {settings.posPresets && settings.posPresets.length > 0 ? (
                   <div className="mb-3 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3">
                     <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#8F2800]">
-                      1-Tap Regulars &amp; Combos
+                      {lang === 'ta' ? '1-தட்டு வழக்கமான காம்போ' : '1-Tap Regulars & Combos'}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {settings.posPresets.map((p) => (
@@ -1116,32 +1135,32 @@ export default function PosPage() {
                   </div>
                 ) : null}
 
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <div className="relative flex-1">
+                <div className="flex min-w-0 flex-col gap-3 sm:flex-row">
+                  <div className="relative min-w-0 flex-1">
                     <Search className="absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#916E71]" />
                     <input
                       type="text"
                       value={posSearch}
                       onChange={(e) => setPosSearch(e.target.value)}
-                      placeholder="Quick search menu item..."
+                      placeholder={lang === 'ta' ? 'உணவு தேடுக...' : 'Quick search menu item...'}
                       className="w-full rounded-2xl border border-[#ECCACA] bg-white py-3 pr-4 pl-10 text-sm outline-none focus:border-[#C30B12]"
                     />
                   </div>
                   <select
                     value={posSection}
                     onChange={(e) => setPosSection(e.target.value)}
-                    className="rounded-2xl border border-[#ECCACA] bg-white px-4 py-3 text-sm font-semibold text-[#1B1112] outline-none focus:border-[#C30B12]"
+                    className="w-full rounded-2xl border border-[#ECCACA] bg-white px-4 py-3 text-sm font-semibold text-[#1B1112] outline-none focus:border-[#C30B12] sm:w-56"
                   >
-                    <option value="All">All Sections</option>
+                    <option value="All">{lang === 'ta' ? 'அனைத்து பிரிவுகள்' : 'All Sections'}</option>
                     {sections.map((s) => (
                       <option key={s} value={s}>
-                        {s}
+                        {getSectionName(s, lang)}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                <div className="mt-4 grid max-h-[60vh] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                <div className="mt-4 grid max-h-[60vh] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
                   {filteredPosMenu.map((item) => {
                     const cap = getPosStockCap(item);
                     const soldOut = cap !== null && cap <= 0;
@@ -1150,17 +1169,17 @@ export default function PosPage() {
                       key={item.id}
                       onClick={() => addPosItem(item)}
                       disabled={soldOut}
-                      className="flex items-center justify-between rounded-2xl border border-[#F1D8D6] bg-white p-3.5 text-left shadow-xs transition hover:border-[#C30B12] hover:bg-[#FFF5F3] disabled:opacity-45"
+                      className="flex min-w-0 items-center justify-between rounded-2xl border border-[#F1D8D6] bg-white p-3.5 text-left shadow-xs transition hover:border-[#C30B12] hover:bg-[#FFF5F3] disabled:opacity-45"
                     >
                       <div className="min-w-0 pr-2">
                         <div className="flex items-center gap-2">
                           <DietaryDot dietary={item.dietary} />
                           <span className="truncate text-sm font-bold text-[#1B1112]">
-                            {item.name}
+                            {getMenuName(item, lang)}
                           </span>
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#916E71]">
-                          <span>{item.section}</span>
+                          <span className="truncate">{getSectionName(item.section, lang, item.sectionTa)}</span>
                           {cap !== null ? (
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
