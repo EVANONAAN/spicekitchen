@@ -1,0 +1,10 @@
+{
+  "name": "SPICE KITCHEN — Chai, Chaats & Counter POS",
+  "short_name": "SPICE KITCHEN",
+  "description": "Offline-ready counter self-ordering tablet, kitchen POS, token display, and admin system for SPICE KITCHEN, Pammal, Chennai.",
+  "start_url": "/kiosk",
+  "display": "standalone",
+  "background_color": "#FFF8F6",
+  "theme_color": "#C30B12",
+  "orientation": "any"
+}

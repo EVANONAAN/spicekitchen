@@ -27,6 +27,7 @@ export async function PATCH(
       paymentSplit?: PaymentSplit;
       discount?: number;
       cancelReason?: string;
+      customerPhone?: string;
       reannounce?: boolean;
       items?: Array<{
         menuItemId?: string;
@@ -85,6 +86,7 @@ export async function PATCH(
       paymentSplit: body.paymentSplit,
       discount: body.discount,
       cancelReason: body.cancelReason,
+      customerPhone: body.customerPhone,
       reannounce: body.reannounce,
       items: normalizedItems,
     });

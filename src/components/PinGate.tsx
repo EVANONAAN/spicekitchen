@@ -1,11 +1,62 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { KeyRound, Lock, ShieldCheck, WifiOff } from 'lucide-react';
+import { syncOutboxNow } from '@/lib/offline-store';
 import type { StaffRole } from '@/lib/types';
 
+const OFFLINE_PIN_HASHES_KEY = 'sk_offline_pin_hashes';
+const OFFLINE_SESSION_ROLE_KEY = 'sk_offline_session_role';
+
+async function hashPin(pin: string, role: StaffRole): Promise<string> {
+  const bytes = new TextEncoder().encode(`spice-kitchen:${role}:${pin}`);
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return `${role}:${pin}`;
+}
+
+async function saveOfflinePinHash(pin: string, role: StaffRole): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = JSON.parse(localStorage.getItem(OFFLINE_PIN_HASHES_KEY) || '{}') as Record<string, string>;
+    existing[role] = await hashPin(pin, role);
+    localStorage.setItem(OFFLINE_PIN_HASHES_KEY, JSON.stringify(existing));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+async function verifyOfflinePin(pin: string, requiredRole: StaffRole): Promise<StaffRole | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(OFFLINE_PIN_HASHES_KEY) || '{}') as Record<string, string>;
+    const candidateOwnerHash = await hashPin(pin, 'owner');
+    const expectedOwnerHash = saved.owner || (await hashPin('4321', 'owner'));
+    if (candidateOwnerHash === expectedOwnerHash) {
+      return 'owner';
+    }
+    if (requiredRole === 'staff') {
+      const candidateStaffHash = await hashPin(pin, 'staff');
+      const expectedStaffHash = saved.staff || (await hashPin('1234', 'staff'));
+      if (candidateStaffHash === expectedStaffHash) {
+        return 'staff';
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return null;
+}
+
 export async function logoutStaffSession(): Promise<void> {
-  await fetch('/api/auth/pin', { method: 'DELETE' });
+  if (typeof window !== 'undefined') {
+    sessionStorage.removeItem(OFFLINE_SESSION_ROLE_KEY);
+  }
+  await fetch('/api/auth/pin', { method: 'DELETE' }).catch(() => {});
 }
 
 export function PinGate({
@@ -24,17 +75,29 @@ export function PinGate({
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
 
+  const [offlineMode, setOfflineMode] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
     fetch(`/api/auth/pin?_t=${Date.now()}`, { cache: 'no-store' })
       .then((r) => r.json())
       .then((data: { authenticated?: boolean; role?: StaffRole | null }) => {
         if (!cancelled) {
-          setServerRole(data.authenticated ? (data.role ?? 'staff') : null);
+          setOfflineMode(false);
+          const role = data.authenticated ? (data.role ?? 'staff') : null;
+          if (role) {
+            sessionStorage.setItem(OFFLINE_SESSION_ROLE_KEY, role);
+            void syncOutboxNow();
+          }
+          setServerRole(role);
         }
       })
       .catch(() => {
-        if (!cancelled) setServerRole(null);
+        if (!cancelled) {
+          setOfflineMode(true);
+          const cachedSession = sessionStorage.getItem(OFFLINE_SESSION_ROLE_KEY) as StaffRole | null;
+          setServerRole(cachedSession ?? null);
+        }
       });
     return () => {
       cancelled = true;
@@ -58,7 +121,12 @@ export function PinGate({
       });
       const data = (await res.json()) as { ok?: boolean; role?: StaffRole; error?: string };
       if (res.ok && data.ok) {
-        setServerRole(data.role ?? requiredRole);
+        const grantedRole = data.role ?? requiredRole;
+        await saveOfflinePinHash(candidate, grantedRole);
+        sessionStorage.setItem(OFFLINE_SESSION_ROLE_KEY, grantedRole);
+        setOfflineMode(false);
+        setServerRole(grantedRole);
+        void syncOutboxNow();
       } else {
         setError(
           data.error ||
@@ -68,7 +136,18 @@ export function PinGate({
         );
       }
     } catch {
-      setError('Could not verify PIN right now.');
+      const offlineRole = await verifyOfflinePin(candidate, requiredRole);
+      if (offlineRole) {
+        setOfflineMode(true);
+        sessionStorage.setItem(OFFLINE_SESSION_ROLE_KEY, offlineRole);
+        setServerRole(offlineRole);
+      } else {
+        setError(
+          requiredRole === 'owner'
+            ? 'Offline mode: Incorrect Owner PIN (cached or default 4321).'
+            : 'Offline mode: Incorrect Staff PIN (cached or default 1234).'
+        );
+      }
     } finally {
       setChecking(false);
     }
@@ -97,6 +176,12 @@ export function PinGate({
         <h1 className="text-center font-display text-2xl font-bold text-[#1B1112]">
           {title}
         </h1>
+        {offlineMode ? (
+          <div className="mt-2 flex items-center justify-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-800">
+            <WifiOff className="h-3.5 w-3.5" />
+            Offline PIN Unlock Active
+          </div>
+        ) : null}
         <p className="mt-1 text-center text-sm text-[#6B4C4E]">
           {requiredRole === 'owner'
             ? 'Enter the Owner PIN to manage reports, suppliers, prices & shop settings.'

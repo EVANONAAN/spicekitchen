@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
-import { createSeedMenu, DEFAULT_SETTINGS } from './menu-seed';
+import { createSeedCombos, createSeedMenu, DEFAULT_SETTINGS } from './menu-seed';
 import type {
+  ComboBundle,
+  CustomerFeedback,
   CustomerLoyalty,
   MenuItem,
   Order,
@@ -18,6 +20,7 @@ import type {
   ShopSettings,
   StoreHealth,
   SupplierEntry,
+  ZReportEntry,
 } from './types';
 
 function getDatabaseUrl(): string | null {
@@ -173,6 +176,11 @@ async function ensurePgSchema(): Promise<void> {
       () => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS aggregator_fee DOUBLE PRECISION NOT NULL DEFAULT 0`
     );
     await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS cashier_name TEXT`);
+    await runDdlSafe(() => sql`ALTER TABLE sk_orders ADD COLUMN IF NOT EXISTS client_request_id TEXT`);
+    await runDdlSafe(
+      () =>
+        sql`CREATE UNIQUE INDEX IF NOT EXISTS sk_orders_client_req_uidx ON sk_orders (client_request_id) WHERE client_request_id IS NOT NULL`
+    );
 
     await runDdlSafe(
       () => sql`
@@ -197,6 +205,7 @@ async function ensurePgSchema(): Promise<void> {
           visits INTEGER NOT NULL DEFAULT 1,
           rewards_redeemed INTEGER NOT NULL DEFAULT 0,
           total_spent DOUBLE PRECISION NOT NULL DEFAULT 0,
+          khata_balance DOUBLE PRECISION NOT NULL DEFAULT 0,
           last_order_id TEXT NOT NULL,
           last_visit_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
@@ -204,6 +213,66 @@ async function ensurePgSchema(): Promise<void> {
     );
     await runDdlSafe(
       () => sql`ALTER TABLE sk_customers ADD COLUMN IF NOT EXISTS rewards_redeemed INTEGER NOT NULL DEFAULT 0`
+    );
+    await runDdlSafe(
+      () => sql`ALTER TABLE sk_customers ADD COLUMN IF NOT EXISTS khata_balance DOUBLE PRECISION NOT NULL DEFAULT 0`
+    );
+
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_zreports (
+          id TEXT PRIMARY KEY,
+          client_request_id TEXT UNIQUE,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          period_label TEXT NOT NULL,
+          shift_filter TEXT NOT NULL DEFAULT 'all',
+          cashier_name TEXT,
+          opening_float DOUBLE PRECISION NOT NULL DEFAULT 0,
+          cash_sales DOUBLE PRECISION NOT NULL DEFAULT 0,
+          upi_sales DOUBLE PRECISION NOT NULL DEFAULT 0,
+          card_sales DOUBLE PRECISION NOT NULL DEFAULT 0,
+          khata_sales DOUBLE PRECISION NOT NULL DEFAULT 0,
+          cash_expenses DOUBLE PRECISION NOT NULL DEFAULT 0,
+          expected_cash DOUBLE PRECISION NOT NULL DEFAULT 0,
+          actual_cash DOUBLE PRECISION,
+          variance DOUBLE PRECISION,
+          morning_milk_litres DOUBLE PRECISION,
+          cups_sold INTEGER NOT NULL DEFAULT 0,
+          total_orders INTEGER NOT NULL DEFAULT 0,
+          total_revenue DOUBLE PRECISION NOT NULL DEFAULT 0
+        )
+      `
+    );
+
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_combos (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          name_ta TEXT,
+          description TEXT,
+          items JSONB NOT NULL,
+          price INTEGER NOT NULL,
+          original_price INTEGER NOT NULL DEFAULT 0,
+          active BOOLEAN NOT NULL DEFAULT TRUE,
+          featured BOOLEAN NOT NULL DEFAULT TRUE
+        )
+      `
+    );
+
+    await runDdlSafe(
+      () => sql`
+        CREATE TABLE IF NOT EXISTS sk_feedback (
+          id TEXT PRIMARY KEY,
+          order_id TEXT NOT NULL,
+          token_number INTEGER NOT NULL DEFAULT 0,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          customer_name TEXT NOT NULL,
+          customer_phone TEXT,
+          rating INTEGER NOT NULL,
+          comment TEXT NOT NULL DEFAULT ''
+        )
+      `
     );
 
     await runDdlSafe(
@@ -297,6 +366,18 @@ async function ensurePgSchema(): Promise<void> {
         ON CONFLICT (id) DO NOTHING
       `;
     }
+
+    const comboCountRows = await sql`SELECT COUNT(*)::int AS count FROM sk_combos`;
+    if (Number(comboCountRows[0]?.count ?? 0) === 0) {
+      const seedCombos = createSeedCombos();
+      for (const c of seedCombos) {
+        await sql`
+          INSERT INTO sk_combos (id, name, name_ta, description, items, price, original_price, active, featured)
+          VALUES (${c.id}, ${c.name}, ${c.nameTa ?? null}, ${c.description ?? null}, ${JSON.stringify(c.items)}::jsonb, ${c.price}, ${c.originalPrice}, ${c.active}, ${c.featured})
+          ON CONFLICT (id) DO NOTHING
+        `;
+      }
+    }
   })().catch((err) => {
     _pgInitPromise = null;
     throw err;
@@ -312,6 +393,9 @@ interface LocalState {
   expenses: PettyExpense[];
   suppliers: SupplierEntry[];
   promos: PromoCode[];
+  zreports: ZReportEntry[];
+  combos: ComboBundle[];
+  feedback: CustomerFeedback[];
   settings: ShopSettings;
   dailyCounters: Record<string, number>;
 }
@@ -342,10 +426,18 @@ async function readLocalState(): Promise<LocalState> {
     return {
       menu: Array.isArray(parsed.menu) && parsed.menu.length > 0 ? parsed.menu : createSeedMenu(),
       orders: Array.isArray(parsed.orders) ? parsed.orders : [],
-      customers: Array.isArray(parsed.customers) ? parsed.customers : [],
+      customers: Array.isArray(parsed.customers)
+        ? parsed.customers.map((c) => ({ ...c, khataBalance: c.khataBalance ?? 0 }))
+        : [],
       expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
       suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : [],
       promos: Array.isArray(parsed.promos) ? parsed.promos : [],
+      zreports: Array.isArray(parsed.zreports) ? parsed.zreports : [],
+      combos:
+        Array.isArray(parsed.combos) && parsed.combos.length > 0
+          ? parsed.combos
+          : createSeedCombos(),
+      feedback: Array.isArray(parsed.feedback) ? parsed.feedback : [],
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
       dailyCounters: parsed.dailyCounters ?? {},
     };
@@ -357,6 +449,9 @@ async function readLocalState(): Promise<LocalState> {
       expenses: [],
       suppliers: [],
       promos: [],
+      zreports: [],
+      combos: createSeedCombos(),
+      feedback: [],
       settings: { ...DEFAULT_SETTINGS },
       dailyCounters: {},
     };
@@ -419,6 +514,7 @@ function mapPgOrder(row: Record<string, unknown>): Order {
   return {
     id: String(row.id),
     tokenNumber: Number(row.token_number),
+    clientRequestId: row.client_request_id ? String(row.client_request_id) : undefined,
     createdAt: new Date(String(row.created_at)).toISOString(),
     updatedAt: new Date(String(row.updated_at)).toISOString(),
     readyAt: row.ready_at ? new Date(String(row.ready_at)).toISOString() : null,
@@ -471,8 +567,64 @@ function mapPgCustomer(row: Record<string, unknown>): CustomerLoyalty {
     visits: Number(row.visits ?? 1),
     rewardsRedeemed: Number(row.rewards_redeemed ?? 0),
     totalSpent: Number(row.total_spent ?? 0),
+    khataBalance: Number(row.khata_balance ?? 0),
     lastOrderId: String(row.last_order_id),
     lastVisitAt: new Date(String(row.last_visit_at)).toISOString(),
+  };
+}
+
+function mapPgZReport(row: Record<string, unknown>): ZReportEntry {
+  return {
+    id: String(row.id),
+    clientRequestId: row.client_request_id ? String(row.client_request_id) : undefined,
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    periodLabel: String(row.period_label),
+    shiftFilter: (row.shift_filter as ZReportEntry['shiftFilter']) || 'all',
+    cashierName: row.cashier_name ? String(row.cashier_name) : undefined,
+    openingFloat: Number(row.opening_float ?? 0),
+    cashSales: Number(row.cash_sales ?? 0),
+    upiSales: Number(row.upi_sales ?? 0),
+    cardSales: Number(row.card_sales ?? 0),
+    khataSales: Number(row.khata_sales ?? 0),
+    cashExpenses: Number(row.cash_expenses ?? 0),
+    expectedCash: Number(row.expected_cash ?? 0),
+    actualCash: row.actual_cash !== null && row.actual_cash !== undefined ? Number(row.actual_cash) : null,
+    variance: row.variance !== null && row.variance !== undefined ? Number(row.variance) : null,
+    morningMilkLitres:
+      row.morning_milk_litres !== null && row.morning_milk_litres !== undefined
+        ? Number(row.morning_milk_litres)
+        : null,
+    cupsSold: Number(row.cups_sold ?? 0),
+    totalOrders: Number(row.total_orders ?? 0),
+    totalRevenue: Number(row.total_revenue ?? 0),
+  };
+}
+
+function mapPgCombo(row: Record<string, unknown>): ComboBundle {
+  const rawItems = typeof row.items === 'string' ? JSON.parse(row.items) : row.items;
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    nameTa: row.name_ta ? String(row.name_ta) : undefined,
+    description: row.description ? String(row.description) : undefined,
+    items: Array.isArray(rawItems) ? (rawItems as ComboBundle['items']) : [],
+    price: Number(row.price ?? 0),
+    originalPrice: Number(row.original_price ?? 0),
+    active: Boolean(row.active),
+    featured: Boolean(row.featured),
+  };
+}
+
+function mapPgFeedback(row: Record<string, unknown>): CustomerFeedback {
+  return {
+    id: String(row.id),
+    orderId: String(row.order_id),
+    tokenNumber: Number(row.token_number ?? 0),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+    customerName: String(row.customer_name),
+    customerPhone: row.customer_phone ? String(row.customer_phone) : undefined,
+    rating: Number(row.rating ?? 5),
+    comment: String(row.comment ?? ''),
   };
 }
 
@@ -977,6 +1129,7 @@ function computeLoyaltyTeaDiscount(items: OrderItem[]): number {
 }
 
 export interface CreateOrderInput {
+  clientRequestId?: string;
   customerName?: string;
   customerPhone?: string;
   tableLabel?: string;
@@ -1009,6 +1162,7 @@ export async function createOrder(
   const normalizedPhone = normalizeIndianPhone(input.customerPhone);
   const cleanName = (input.customerName || 'Counter Guest').trim();
   const cleanPromoCode = input.promoCode?.trim().toUpperCase() || undefined;
+  const cleanReqId = input.clientRequestId?.trim().slice(0, 80) || undefined;
   const parcelCharge =
     settings.parcelChargeEnabled && orderType === 'takeaway'
       ? Math.max(0, Number(settings.parcelChargePerOrder ?? 0))
@@ -1026,6 +1180,19 @@ export async function createOrder(
   if (getDatabaseUrl()) {
     await ensurePgSchema();
     const sql = getSql();
+
+    if (cleanReqId) {
+      const existingOrderRows = await sql`
+        SELECT * FROM sk_orders WHERE client_request_id = ${cleanReqId} LIMIT 1
+      `;
+      if (existingOrderRows[0]) {
+        const existingOrder = mapPgOrder(existingOrderRows[0]);
+        const cust = existingOrder.customerPhone
+          ? await getCustomerByPhone(existingOrder.customerPhone)
+          : null;
+        return { order: existingOrder, customerLoyalty: cust };
+      }
+    }
 
     let promoObj: PromoCode | null = null;
     if (cleanPromoCode) {
@@ -1073,14 +1240,14 @@ export async function createOrder(
 
     const rows = await sql`
       INSERT INTO sk_orders (
-        id, token_number, created_at, updated_at, ready_at,
+        id, token_number, client_request_id, created_at, updated_at, ready_at,
         customer_name, customer_phone, table_label, order_type, source,
         items, order_note, subtotal, parcel_charge, discount,
         promo_code, promo_discount, loyalty_reward_applied, loyalty_discount,
         tax_rate, tax_amount, total, aggregator_fee, cashier_name,
         status, payment_status, payment_method, payment_split, upi_claimed, voice_announced_count
       ) VALUES (
-        ${id}, ${tokenNumber}, ${now}, ${now}, ${readyAt},
+        ${id}, ${tokenNumber}, ${cleanReqId ?? null}, ${now}, ${now}, ${readyAt},
         ${cleanName},
         ${normalizedPhone},
         ${input.tableLabel?.trim() || null},
@@ -1092,7 +1259,7 @@ export async function createOrder(
         ${appliedPromoCode ?? null}, ${promoDiscount}, ${loyaltyEligible}, ${loyaltyDiscount},
         ${taxRate}, ${taxAmount}, ${total}, ${aggregatorFee}, ${cashierName ?? null},
         ${status},
-        ${input.paymentStatus ?? 'unpaid'},
+        ${input.paymentMethod === 'khata' ? 'unpaid' : input.paymentStatus ?? 'unpaid'},
         ${input.paymentMethod ?? null},
         ${input.paymentSplit ? JSON.stringify(input.paymentSplit) : null}::jsonb,
         ${false},
@@ -1131,14 +1298,16 @@ export async function createOrder(
     let loyalty: CustomerLoyalty | null = null;
     if (normalizedPhone) {
       const redeemInc = loyaltyEligible ? 1 : 0;
+      const khataInc = input.paymentMethod === 'khata' ? total : 0;
       const custRows = await sql`
-        INSERT INTO sk_customers (phone, name, visits, rewards_redeemed, total_spent, last_order_id, last_visit_at)
-        VALUES (${normalizedPhone}, ${cleanName}, 1, ${redeemInc}, ${total}, ${id}, ${now})
+        INSERT INTO sk_customers (phone, name, visits, rewards_redeemed, total_spent, khata_balance, last_order_id, last_visit_at)
+        VALUES (${normalizedPhone}, ${cleanName}, 1, ${redeemInc}, ${total}, ${khataInc}, ${id}, ${now})
         ON CONFLICT (phone) DO UPDATE SET
           name = CASE WHEN EXCLUDED.name <> 'Counter Guest' THEN EXCLUDED.name ELSE sk_customers.name END,
           visits = sk_customers.visits + 1,
           rewards_redeemed = sk_customers.rewards_redeemed + ${redeemInc},
           total_spent = sk_customers.total_spent + EXCLUDED.total_spent,
+          khata_balance = sk_customers.khata_balance + ${khataInc},
           last_order_id = EXCLUDED.last_order_id,
           last_visit_at = EXCLUDED.last_visit_at
         RETURNING *
@@ -1150,6 +1319,15 @@ export async function createOrder(
   }
 
   return mutateLocalState((state) => {
+    if (cleanReqId) {
+      const dup = state.orders.find((o) => o.clientRequestId === cleanReqId);
+      if (dup) {
+        const cust = dup.customerPhone
+          ? state.customers.find((c) => c.phone === dup.customerPhone) ?? null
+          : null;
+        return { order: dup, customerLoyalty: cust };
+      }
+    }
     const promoObj = cleanPromoCode
       ? state.promos.find((p) => p.code === cleanPromoCode) ?? null
       : null;
@@ -1186,6 +1364,7 @@ export async function createOrder(
     const order: Order = {
       id,
       tokenNumber,
+      clientRequestId: cleanReqId,
       createdAt: now,
       updatedAt: now,
       readyAt: status === 'ready' ? now : null,
@@ -1209,7 +1388,7 @@ export async function createOrder(
       aggregatorFee,
       cashierName,
       status,
-      paymentStatus: input.paymentStatus ?? 'unpaid',
+      paymentStatus: input.paymentMethod === 'khata' ? 'unpaid' : input.paymentStatus ?? 'unpaid',
       paymentMethod: input.paymentMethod ?? null,
       paymentSplit: input.paymentSplit,
       upiClaimed: false,
@@ -1240,11 +1419,13 @@ export async function createOrder(
 
     let loyalty: CustomerLoyalty | null = null;
     if (normalizedPhone) {
+      const khataInc = input.paymentMethod === 'khata' ? total : 0;
       if (existingCust) {
         if (cleanName !== 'Counter Guest') existingCust.name = cleanName;
         existingCust.visits += 1;
         if (loyaltyEligible) existingCust.rewardsRedeemed += 1;
         existingCust.totalSpent += total;
+        existingCust.khataBalance = (existingCust.khataBalance ?? 0) + khataInc;
         existingCust.lastOrderId = id;
         existingCust.lastVisitAt = now;
         loyalty = { ...existingCust };
@@ -1255,6 +1436,7 @@ export async function createOrder(
           visits: 1,
           rewardsRedeemed: 0,
           totalSpent: total,
+          khataBalance: khataInc,
           lastOrderId: id,
           lastVisitAt: now,
         };
@@ -1274,11 +1456,48 @@ export interface UpdateOrderPatch {
   discount?: number;
   items?: OrderItem[];
   cancelReason?: string;
+  customerPhone?: string;
   reannounce?: boolean;
+}
+
+function computeStockRestorationMap(
+  prevItems: OrderItem[],
+  nextItems: OrderItem[],
+  becomesCancelled: boolean
+): Map<string, number> {
+  // Positive value = restore stock (+qty), Negative value = consume stock (-qty)
+  const deltas = new Map<string, number>();
+  if (becomesCancelled) {
+    for (const item of prevItems) {
+      if (item.menuItemId) {
+        deltas.set(item.menuItemId, (deltas.get(item.menuItemId) ?? 0) + item.qty);
+      }
+    }
+    return deltas;
+  }
+  const prevById = new Map<string, number>();
+  for (const item of prevItems) {
+    if (item.menuItemId) {
+      prevById.set(item.menuItemId, (prevById.get(item.menuItemId) ?? 0) + item.qty);
+    }
+  }
+  const nextById = new Map<string, number>();
+  for (const item of nextItems) {
+    if (item.menuItemId) {
+      nextById.set(item.menuItemId, (nextById.get(item.menuItemId) ?? 0) + item.qty);
+    }
+  }
+  const allIds = new Set([...prevById.keys(), ...nextById.keys()]);
+  for (const menuItemId of allIds) {
+    const diff = (prevById.get(menuItemId) ?? 0) - (nextById.get(menuItemId) ?? 0);
+    if (diff !== 0) deltas.set(menuItemId, diff);
+  }
+  return deltas;
 }
 
 export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<Order | null> {
   const now = new Date().toISOString();
+  const settings = await getSettings();
 
   if (getDatabaseUrl()) {
     await ensurePgSchema();
@@ -1293,6 +1512,7 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
 
     const nextStatus = patch.status ?? current.status;
     const becomesReady = nextStatus === 'ready' && current.status !== 'ready';
+    const becomesCancelled = nextStatus === 'cancelled' && current.status !== 'cancelled';
     const nextReadyAt = becomesReady ? now : current.readyAt;
     const nextVoiceCount =
       becomesReady || (patch.reannounce && nextStatus === 'ready')
@@ -1307,6 +1527,22 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
     const netAmount = Math.max(0, nextSubtotal - nextDiscount) + parcelCharge;
     const nextTaxAmount = 0;
     const nextTotal = Math.round(netAmount * 100) / 100;
+    const nextAggregatorFee =
+      current.source === 'swiggy' || current.source === 'zomato'
+        ? Math.round(nextTotal * ((settings.aggregatorCommissionPct || 0) / 100) * 100) / 100
+        : current.aggregatorFee ?? 0;
+
+    const nextPaymentMethod =
+      patch.paymentMethod !== undefined ? patch.paymentMethod : current.paymentMethod;
+    const nextPaymentStatus =
+      nextPaymentMethod === 'khata' && patch.paymentStatus === undefined
+        ? 'unpaid'
+        : patch.paymentStatus ?? current.paymentStatus;
+
+    const attachedPhone =
+      patch.customerPhone !== undefined
+        ? normalizeIndianPhone(patch.customerPhone) ?? current.customerPhone ?? null
+        : current.customerPhone ?? null;
 
     const nextCancelReason =
       patch.cancelReason !== undefined ? patch.cancelReason.trim() || null : current.cancelReason ?? null;
@@ -1319,18 +1555,83 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
         subtotal = ${nextSubtotal},
         status = ${nextStatus},
         cancel_reason = ${nextCancelReason},
-        payment_status = ${patch.paymentStatus ?? current.paymentStatus},
-        payment_method = ${patch.paymentMethod !== undefined ? patch.paymentMethod : current.paymentMethod},
+        customer_phone = ${attachedPhone},
+        payment_status = ${nextPaymentStatus},
+        payment_method = ${nextPaymentMethod},
         payment_split = ${nextSplit ? JSON.stringify(nextSplit) : null}::jsonb,
         discount = ${nextDiscount},
         tax_amount = ${nextTaxAmount},
         total = ${nextTotal},
+        aggregator_fee = ${nextAggregatorFee},
         ready_at = ${nextReadyAt},
         voice_announced_count = ${nextVoiceCount},
         updated_at = ${now}
       WHERE id = ${id}
       RETURNING *
     `;
+
+    // Restore/adjust batch stock on cancellation or item quantity edits
+    if (current.status !== 'cancelled') {
+      const stockDeltas = computeStockRestorationMap(current.items, nextItems, becomesCancelled);
+      for (const [menuItemId, delta] of stockDeltas.entries()) {
+        await sql`
+          UPDATE sk_menu_items
+          SET
+            remaining_stock = LEAST(daily_stock, GREATEST(0, COALESCE(remaining_stock, daily_stock) + ${delta})),
+            available = CASE
+              WHEN LEAST(daily_stock, GREATEST(0, COALESCE(remaining_stock, daily_stock) + ${delta})) > 0 THEN TRUE
+              ELSE FALSE
+            END
+          WHERE id = ${menuItemId}
+            AND daily_stock IS NOT NULL
+            AND daily_stock > 0
+        `;
+      }
+    }
+
+    // Roll back loyalty visits / rewards / khata on cancellation
+    if (becomesCancelled && current.customerPhone) {
+      const redeemDec = current.loyaltyRewardApplied ? 1 : 0;
+      const khataDec =
+        current.paymentMethod === 'khata' && current.paymentStatus !== 'paid' ? current.total : 0;
+      await sql`
+        UPDATE sk_customers
+        SET
+          visits = GREATEST(0, visits - 1),
+          rewards_redeemed = GREATEST(0, rewards_redeemed - ${redeemDec}),
+          total_spent = GREATEST(0, total_spent - ${current.total}),
+          khata_balance = GREATEST(0, khata_balance - ${khataDec})
+        WHERE phone = ${current.customerPhone}
+      `;
+    } else if (
+      current.paymentMethod === 'khata' &&
+      current.paymentStatus !== 'paid' &&
+      nextPaymentStatus === 'paid' &&
+      attachedPhone
+    ) {
+      await sql`
+        UPDATE sk_customers
+        SET khata_balance = GREATEST(0, khata_balance - ${current.total})
+        WHERE phone = ${attachedPhone}
+      `;
+    } else if (
+      patch.customerPhone &&
+      attachedPhone &&
+      attachedPhone !== current.customerPhone
+    ) {
+      const khataInc = nextPaymentMethod === 'khata' && nextPaymentStatus !== 'paid' ? nextTotal : 0;
+      await sql`
+        INSERT INTO sk_customers (phone, name, visits, rewards_redeemed, total_spent, khata_balance, last_order_id, last_visit_at)
+        VALUES (${attachedPhone}, ${current.customerName}, 1, 0, ${nextTotal}, ${khataInc}, ${id}, ${now})
+        ON CONFLICT (phone) DO UPDATE SET
+          visits = sk_customers.visits + 1,
+          total_spent = sk_customers.total_spent + ${nextTotal},
+          khata_balance = sk_customers.khata_balance + ${khataInc},
+          last_order_id = EXCLUDED.last_order_id,
+          last_visit_at = EXCLUDED.last_visit_at
+      `;
+    }
+
     return mapPgOrder(rows[0]);
   }
 
@@ -1344,6 +1645,7 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
 
     const nextStatus = patch.status ?? current.status;
     const becomesReady = nextStatus === 'ready' && current.status !== 'ready';
+    const becomesCancelled = nextStatus === 'cancelled' && current.status !== 'cancelled';
     const nextReadyAt = becomesReady ? now : current.readyAt;
     const nextVoiceCount =
       becomesReady || (patch.reannounce && nextStatus === 'ready')
@@ -1358,21 +1660,101 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
     const netAmount = Math.max(0, nextSubtotal - nextDiscount) + parcelCharge;
     const nextTaxAmount = 0;
     const nextTotal = Math.round(netAmount * 100) / 100;
+    const nextAggregatorFee =
+      current.source === 'swiggy' || current.source === 'zomato'
+        ? Math.round(nextTotal * ((settings.aggregatorCommissionPct || 0) / 100) * 100) / 100
+        : current.aggregatorFee ?? 0;
+
+    const nextPaymentMethod =
+      patch.paymentMethod !== undefined ? patch.paymentMethod : current.paymentMethod;
+    const nextPaymentStatus =
+      nextPaymentMethod === 'khata' && patch.paymentStatus === undefined
+        ? 'unpaid'
+        : patch.paymentStatus ?? current.paymentStatus;
+    const attachedPhone =
+      patch.customerPhone !== undefined
+        ? normalizeIndianPhone(patch.customerPhone) ?? current.customerPhone
+        : current.customerPhone;
+
+    if (current.status !== 'cancelled') {
+      const stockDeltas = computeStockRestorationMap(current.items, nextItems, becomesCancelled);
+      for (const item of state.menu) {
+        if (item.dailyStock && item.dailyStock > 0) {
+          const delta = stockDeltas.get(item.id) ?? 0;
+          if (delta !== 0) {
+            const curRem = item.remainingStock ?? item.dailyStock;
+            const nextRem = Math.min(item.dailyStock, Math.max(0, curRem + delta));
+            item.remainingStock = nextRem;
+            item.available = nextRem > 0;
+          }
+        }
+      }
+    }
+
+    if (becomesCancelled && current.customerPhone) {
+      const c = state.customers.find((x) => x.phone === current.customerPhone);
+      if (c) {
+        c.visits = Math.max(0, c.visits - 1);
+        if (current.loyaltyRewardApplied) {
+          c.rewardsRedeemed = Math.max(0, c.rewardsRedeemed - 1);
+        }
+        c.totalSpent = Math.max(0, c.totalSpent - current.total);
+        if (current.paymentMethod === 'khata' && current.paymentStatus !== 'paid') {
+          c.khataBalance = Math.max(0, (c.khataBalance ?? 0) - current.total);
+        }
+      }
+    } else if (
+      current.paymentMethod === 'khata' &&
+      current.paymentStatus !== 'paid' &&
+      nextPaymentStatus === 'paid' &&
+      attachedPhone
+    ) {
+      const c = state.customers.find((x) => x.phone === attachedPhone);
+      if (c) {
+        c.khataBalance = Math.max(0, (c.khataBalance ?? 0) - current.total);
+      }
+    } else if (
+      patch.customerPhone &&
+      attachedPhone &&
+      attachedPhone !== current.customerPhone
+    ) {
+      const khataInc = nextPaymentMethod === 'khata' && nextPaymentStatus !== 'paid' ? nextTotal : 0;
+      const existingC = state.customers.find((x) => x.phone === attachedPhone);
+      if (existingC) {
+        existingC.visits += 1;
+        existingC.totalSpent += nextTotal;
+        existingC.khataBalance = (existingC.khataBalance ?? 0) + khataInc;
+        existingC.lastOrderId = id;
+        existingC.lastVisitAt = now;
+      } else {
+        state.customers.unshift({
+          phone: attachedPhone,
+          name: current.customerName,
+          visits: 1,
+          rewardsRedeemed: 0,
+          totalSpent: nextTotal,
+          khataBalance: khataInc,
+          lastOrderId: id,
+          lastVisitAt: now,
+        });
+      }
+    }
 
     const updated: Order = {
       ...current,
       items: nextItems,
       subtotal: nextSubtotal,
       status: nextStatus,
+      customerPhone: attachedPhone,
       cancelReason:
         patch.cancelReason !== undefined ? patch.cancelReason.trim() || undefined : current.cancelReason,
-      paymentStatus: patch.paymentStatus ?? current.paymentStatus,
-      paymentMethod:
-        patch.paymentMethod !== undefined ? patch.paymentMethod : current.paymentMethod,
+      paymentStatus: nextPaymentStatus,
+      paymentMethod: nextPaymentMethod,
       paymentSplit: patch.paymentSplit !== undefined ? patch.paymentSplit : current.paymentSplit,
       discount: nextDiscount,
       taxAmount: nextTaxAmount,
       total: nextTotal,
+      aggregatorFee: nextAggregatorFee,
       readyAt: nextReadyAt,
       voiceAnnouncedCount: nextVoiceCount,
       updatedAt: now,
@@ -1417,13 +1799,14 @@ export async function listExpenses(): Promise<PettyExpense[]> {
 }
 
 export async function addExpense(input: {
+  id?: string;
   category: string;
   description: string;
   amount: number;
   paidFromCash?: boolean;
 }): Promise<PettyExpense> {
   const expense: PettyExpense = {
-    id: `exp-${Date.now()}`,
+    id: input.id?.trim() || `exp-${Date.now()}`,
     createdAt: new Date().toISOString(),
     category: input.category.trim() || 'Supplies',
     description: input.description.trim(),
@@ -1434,15 +1817,20 @@ export async function addExpense(input: {
   if (getDatabaseUrl()) {
     await ensurePgSchema();
     const sql = getSql();
+    const existing = await sql`SELECT * FROM sk_expenses WHERE id = ${expense.id} LIMIT 1`;
+    if (existing[0]) return mapPgExpense(existing[0]);
     const rows = await sql`
       INSERT INTO sk_expenses (id, created_at, category, description, amount, paid_from_cash)
       VALUES (${expense.id}, ${expense.createdAt}, ${expense.category}, ${expense.description}, ${expense.amount}, ${expense.paidFromCash})
+      ON CONFLICT (id) DO NOTHING
       RETURNING *
     `;
-    return mapPgExpense(rows[0]);
+    return rows[0] ? mapPgExpense(rows[0]) : expense;
   }
 
   return mutateLocalState((state) => {
+    const dup = state.expenses.find((e) => e.id === expense.id);
+    if (dup) return dup;
     state.expenses.unshift(expense);
     return expense;
   });
@@ -1644,6 +2032,7 @@ export async function listSuppliers(): Promise<SupplierEntry[]> {
 }
 
 export async function addSupplierEntry(input: {
+  id?: string;
   vendorName: string;
   category: string;
   quantityDesc: string;
@@ -1657,7 +2046,7 @@ export async function addSupplierEntry(input: {
     Math.max(0, Math.round(Number(input.paidAmount) * 100) / 100)
   );
   const entry: SupplierEntry = {
-    id: `sup-${Date.now()}`,
+    id: input.id?.trim() || `sup-${Date.now()}`,
     createdAt: new Date().toISOString(),
     vendorName: input.vendorName.trim(),
     category: input.category.trim() || 'Milk & Dairy',
@@ -1670,15 +2059,20 @@ export async function addSupplierEntry(input: {
   if (getDatabaseUrl()) {
     await ensurePgSchema();
     const sql = getSql();
+    const existing = await sql`SELECT * FROM sk_suppliers WHERE id = ${entry.id} LIMIT 1`;
+    if (existing[0]) return mapPgSupplier(existing[0]);
     const rows = await sql`
       INSERT INTO sk_suppliers (id, created_at, vendor_name, category, quantity_desc, total_amount, paid_amount, notes)
       VALUES (${entry.id}, ${entry.createdAt}, ${entry.vendorName}, ${entry.category}, ${entry.quantityDesc}, ${entry.totalAmount}, ${entry.paidAmount}, ${entry.notes ?? null})
+      ON CONFLICT (id) DO NOTHING
       RETURNING *
     `;
-    return mapPgSupplier(rows[0]);
+    return rows[0] ? mapPgSupplier(rows[0]) : entry;
   }
 
   return mutateLocalState((state) => {
+    const dup = state.suppliers.find((s) => s.id === entry.id);
+    if (dup) return dup;
     state.suppliers.unshift(entry);
     return entry;
   });
@@ -1717,5 +2111,245 @@ export async function deleteSupplierEntry(id: string): Promise<boolean> {
     const before = state.suppliers.length;
     state.suppliers = state.suppliers.filter((s) => s.id !== id);
     return state.suppliers.length < before;
+  });
+}
+
+export async function recordKhataPayment(
+  rawPhone: string,
+  paidAmount: number
+): Promise<CustomerLoyalty | null> {
+  const phone = normalizeIndianPhone(rawPhone);
+  const delta = Math.max(0, Math.round(Number(paidAmount) * 100) / 100);
+  if (!phone || delta <= 0) return null;
+
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      UPDATE sk_customers
+      SET khata_balance = GREATEST(0, khata_balance - ${delta})
+      WHERE phone = ${phone}
+      RETURNING *
+    `;
+    return rows[0] ? mapPgCustomer(rows[0]) : null;
+  }
+
+  return mutateLocalState((state) => {
+    const c = state.customers.find((x) => x.phone === phone);
+    if (!c) return null;
+    c.khataBalance = Math.max(0, (c.khataBalance ?? 0) - delta);
+    return { ...c };
+  });
+}
+
+export async function listZReports(): Promise<ZReportEntry[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM sk_zreports
+      ORDER BY created_at DESC
+      LIMIT 100
+    `;
+    return rows.map(mapPgZReport);
+  }
+  const state = await readLocalState();
+  return [...state.zreports].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+export async function addZReport(
+  input: Omit<ZReportEntry, 'id' | 'createdAt'>
+): Promise<ZReportEntry> {
+  const cleanReqId = input.clientRequestId?.trim().slice(0, 80) || undefined;
+  const entry: ZReportEntry = {
+    ...input,
+    id: `zrep-${Date.now()}`,
+    clientRequestId: cleanReqId,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    if (cleanReqId) {
+      const existing = await sql`
+        SELECT * FROM sk_zreports WHERE client_request_id = ${cleanReqId} LIMIT 1
+      `;
+      if (existing[0]) return mapPgZReport(existing[0]);
+    }
+    const rows = await sql`
+      INSERT INTO sk_zreports (
+        id, client_request_id, created_at, period_label, shift_filter, cashier_name,
+        opening_float, cash_sales, upi_sales, card_sales, khata_sales, cash_expenses,
+        expected_cash, actual_cash, variance, morning_milk_litres, cups_sold, total_orders, total_revenue
+      ) VALUES (
+        ${entry.id}, ${cleanReqId ?? null}, ${entry.createdAt}, ${entry.periodLabel},
+        ${entry.shiftFilter}, ${entry.cashierName ?? null}, ${entry.openingFloat},
+        ${entry.cashSales}, ${entry.upiSales}, ${entry.cardSales}, ${entry.khataSales},
+        ${entry.cashExpenses}, ${entry.expectedCash}, ${entry.actualCash}, ${entry.variance},
+        ${entry.morningMilkLitres}, ${entry.cupsSold}, ${entry.totalOrders}, ${entry.totalRevenue}
+      )
+      RETURNING *
+    `;
+    return mapPgZReport(rows[0]);
+  }
+
+  return mutateLocalState((state) => {
+    if (cleanReqId) {
+      const dup = state.zreports.find((z) => z.clientRequestId === cleanReqId);
+      if (dup) return dup;
+    }
+    state.zreports.unshift(entry);
+    return entry;
+  });
+}
+
+export async function deleteZReport(id: string): Promise<boolean> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`DELETE FROM sk_zreports WHERE id = ${id} RETURNING id`;
+    return rows.length > 0;
+  }
+  return mutateLocalState((state) => {
+    const before = state.zreports.length;
+    state.zreports = state.zreports.filter((z) => z.id !== id);
+    return state.zreports.length < before;
+  });
+}
+
+export async function listCombos(): Promise<ComboBundle[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`SELECT * FROM sk_combos ORDER BY name ASC`;
+    return rows.map(mapPgCombo);
+  }
+  const state = await readLocalState();
+  return [...state.combos];
+}
+
+export async function upsertCombo(
+  input: Partial<ComboBundle> & { name: string; price: number; items: ComboBundle['items'] }
+): Promise<ComboBundle> {
+  const id =
+    input.id ||
+    `combo-${Date.now()}-${input.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')}`;
+  const combo: ComboBundle = {
+    id,
+    name: input.name.trim(),
+    nameTa: input.nameTa?.trim() || undefined,
+    description: input.description?.trim() || undefined,
+    items: input.items,
+    price: Math.max(0, Math.round(Number(input.price))),
+    originalPrice: Math.max(0, Math.round(Number(input.originalPrice ?? input.price))),
+    active: input.active ?? true,
+    featured: input.featured ?? true,
+  };
+
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      INSERT INTO sk_combos (id, name, name_ta, description, items, price, original_price, active, featured)
+      VALUES (
+        ${combo.id}, ${combo.name}, ${combo.nameTa ?? null}, ${combo.description ?? null},
+        ${JSON.stringify(combo.items)}::jsonb, ${combo.price}, ${combo.originalPrice},
+        ${combo.active}, ${combo.featured}
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        name = EXCLUDED.name,
+        name_ta = EXCLUDED.name_ta,
+        description = EXCLUDED.description,
+        items = EXCLUDED.items,
+        price = EXCLUDED.price,
+        original_price = EXCLUDED.original_price,
+        active = EXCLUDED.active,
+        featured = EXCLUDED.featured
+      RETURNING *
+    `;
+    return mapPgCombo(rows[0]);
+  }
+
+  return mutateLocalState((state) => {
+    const idx = state.combos.findIndex((c) => c.id === combo.id);
+    if (idx >= 0) {
+      state.combos[idx] = combo;
+    } else {
+      state.combos.push(combo);
+    }
+    return combo;
+  });
+}
+
+export async function deleteCombo(id: string): Promise<boolean> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`DELETE FROM sk_combos WHERE id = ${id} RETURNING id`;
+    return rows.length > 0;
+  }
+  return mutateLocalState((state) => {
+    const before = state.combos.length;
+    state.combos = state.combos.filter((c) => c.id !== id);
+    return state.combos.length < before;
+  });
+}
+
+export async function listFeedback(): Promise<CustomerFeedback[]> {
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM sk_feedback
+      ORDER BY created_at DESC
+      LIMIT 200
+    `;
+    return rows.map(mapPgFeedback);
+  }
+  const state = await readLocalState();
+  return [...state.feedback].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+export async function addFeedback(input: {
+  orderId: string;
+  tokenNumber: number;
+  customerName: string;
+  customerPhone?: string;
+  rating: number;
+  comment: string;
+}): Promise<CustomerFeedback> {
+  const entry: CustomerFeedback = {
+    id: `fb-${Date.now()}`,
+    orderId: input.orderId,
+    tokenNumber: Number(input.tokenNumber || 0),
+    createdAt: new Date().toISOString(),
+    customerName: input.customerName.trim() || 'Guest',
+    customerPhone: normalizeIndianPhone(input.customerPhone) ?? undefined,
+    rating: Math.min(5, Math.max(1, Math.round(Number(input.rating)))),
+    comment: input.comment.trim().slice(0, 400),
+  };
+
+  if (getDatabaseUrl()) {
+    await ensurePgSchema();
+    const sql = getSql();
+    const rows = await sql`
+      INSERT INTO sk_feedback (id, order_id, token_number, created_at, customer_name, customer_phone, rating, comment)
+      VALUES (${entry.id}, ${entry.orderId}, ${entry.tokenNumber}, ${entry.createdAt}, ${entry.customerName}, ${entry.customerPhone ?? null}, ${entry.rating}, ${entry.comment})
+      RETURNING *
+    `;
+    return mapPgFeedback(rows[0]);
+  }
+
+  return mutateLocalState((state) => {
+    state.feedback.unshift(entry);
+    return entry;
   });
 }

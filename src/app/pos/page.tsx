@@ -1,15 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   BellRing,
   Check,
   ChefHat,
+  Clock,
   CreditCard,
   Edit3,
   Gift,
   MessageCircle,
   Minus,
+  Monitor,
   Plus,
   Printer,
   ReceiptText,
@@ -25,18 +28,14 @@ import { AppNav } from '@/components/AppNav';
 import { DietaryDot } from '@/components/DietaryDot';
 import { PinGate } from '@/components/PinGate';
 import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
+import { SyncStatusPill } from '@/components/SyncStatusPill';
 import { ThermalReceiptModal } from '@/components/ThermalReceipt';
 import {
   broadcastSync,
-  checkLoyaltyByPhone,
-  fetchMenu,
-  fetchOrders,
-  fetchSettings,
   formatDateTime,
   formatINR,
   subscribeOrdersStream,
   subscribeSync,
-  validatePromo,
   type PublicShopSettings,
 } from '@/lib/client-api';
 import {
@@ -45,6 +44,15 @@ import {
   isBeverageSection,
   SECTION_ORDER,
 } from '@/lib/menu-seed';
+import {
+  checkLoyaltyOfflineSafe,
+  createOrderOfflineAware,
+  loadMenuOfflineSafe,
+  loadOrdersOfflineSafe,
+  loadSettingsOfflineSafe,
+  patchOrderOfflineAware,
+  verifyPromoOfflineSafe,
+} from '@/lib/offline-store';
 import { buildWhatsappBillUrl } from '@/lib/translations';
 import type {
   MenuItem,
@@ -77,6 +85,7 @@ export default function PosPage() {
   const [settlingOrder, setSettlingOrder] = useState<Order | null>(null);
   const [settleDiscount, setSettleDiscount] = useState('0');
   const [settleMethod, setSettleMethod] = useState<Exclude<PaymentMethod, null>>('upi');
+  const [settlePhone, setSettlePhone] = useState('');
   const [splitCash, setSplitCash] = useState('0');
   const [splitUpi, setSplitUpi] = useState('0');
   const [splitCard, setSplitCard] = useState('0');
@@ -85,6 +94,12 @@ export default function PosPage() {
     order: Order;
     mode: 'bill' | 'kot';
   } | null>(null);
+
+  // Unpaid Picked-Up guard, Inline WhatsApp mobile prompt & SLA clock
+  const [unpaidPickupOrder, setUnpaidPickupOrder] = useState<Order | null>(null);
+  const [waPromptOrder, setWaPromptOrder] = useState<Order | null>(null);
+  const [waPromptPhone, setWaPromptPhone] = useState('');
+  const [nowMs, setNowMs] = useState(0);
 
   // Edit Order Items modal
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
@@ -115,7 +130,9 @@ export default function PosPage() {
   const [posOrderSource, setPosOrderSource] = useState<OrderSource>('pos');
   const [posCashierName, setPosCashierName] = useState('');
   const [posDiscount, setPosDiscount] = useState('0');
-  const [posPayMethod, setPosPayMethod] = useState<'unpaid' | 'cash' | 'upi' | 'card' | 'split'>('cash');
+  const [posPayMethod, setPosPayMethod] = useState<
+    'unpaid' | 'cash' | 'upi' | 'card' | 'split' | 'khata'
+  >('cash');
   const [posSplitCash, setPosSplitCash] = useState('0');
   const [posSplitUpi, setPosSplitUpi] = useState('0');
   const [posSplitCard, setPosSplitCard] = useState('0');
@@ -162,7 +179,7 @@ export default function PosPage() {
       const mySeq = ++pollSeqRef.current;
       try {
         const useScope = scopeOverride ?? desiredScope;
-        const ordersRes = await fetchOrders(250, useScope);
+        const ordersRes = await loadOrdersOfflineSafe(250, useScope);
         if (mySeq !== pollSeqRef.current) return;
         applyIncomingOrders(ordersRes);
       } catch {
@@ -177,7 +194,10 @@ export default function PosPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [menuRes, settingsRes] = await Promise.all([fetchMenu(), fetchSettings()]);
+      const [menuRes, settingsRes] = await Promise.all([
+        loadMenuOfflineSafe(),
+        loadSettingsOfflineSafe(),
+      ]);
       setMenu(menuRes);
       setSettings(settingsRes);
     } catch {
@@ -188,8 +208,12 @@ export default function PosPage() {
 
   useEffect(() => {
     const initTimer = setTimeout(() => {
+      setNowMs(Date.now());
       void loadAll();
     }, 0);
+    const slaTimer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
 
     const unsubStream = subscribeOrdersStream((streamed) => {
       if (desiredScope === 'active') {
@@ -217,6 +241,7 @@ export default function PosPage() {
     });
     return () => {
       clearTimeout(initTimer);
+      clearInterval(slaTimer);
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
       unsubStream();
@@ -246,7 +271,7 @@ export default function PosPage() {
     }
     let cancelled = false;
     const t = setTimeout(() => {
-      void checkLoyaltyByPhone(digits).then((res) => {
+      void checkLoyaltyOfflineSafe(digits).then((res) => {
         if (!cancelled) {
           setPosLoyalty(res);
           if (!res.freeChaiAvailable) setPosApplyLoyalty(false);
@@ -269,21 +294,17 @@ export default function PosPage() {
       discount?: number;
       cancelReason?: string;
       reannounce?: boolean;
+      customerPhone?: string;
       items?: OrderItem[];
     }
   ): Promise<Order | null> {
     pollSeqRef.current += 1;
-    const res = await fetch(`/api/orders/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { order: Order };
+    const { order } = await patchOrderOfflineAware(id, payload);
+    if (!order) return null;
     pollSeqRef.current += 1;
-    setOrders((prev) => prev.map((o) => (o.id === id ? data.order : o)));
+    setOrders((prev) => prev.map((o) => (o.id === id ? order : o)));
     broadcastSync('orders');
-    return data.order;
+    return order;
   }
 
   const counts = useMemo(() => {
@@ -353,8 +374,23 @@ export default function PosPage() {
       : 0;
   const posTotal = Math.max(0, Math.round((posSubtotal - posDiscNum + posParcelCharge) * 100) / 100);
 
+  function getPosStockCap(item: MenuItem): number | null {
+    if (item.dailyStock && item.dailyStock > 0) {
+      return Math.max(0, item.remainingStock ?? item.dailyStock);
+    }
+    return null;
+  }
+
   function addPosItem(item: MenuItem) {
+    const cap = getPosStockCap(item);
     setPosCart((prev) => {
+      const currentTotal = prev
+        .filter((l) => l.menuItemId === item.id)
+        .reduce((s, l) => s + l.qty, 0);
+      if (cap !== null && currentTotal >= cap) {
+        setPosError(`Only ${cap} left in today's batch for ${item.name}.`);
+        return prev;
+      }
       const idx = prev.findIndex(
         (i) => i.menuItemId === item.id && i.notes.length === 0 && !i.customNote
       );
@@ -420,13 +456,41 @@ export default function PosPage() {
     );
   }
 
+  // Dynamic Promo Min-Order Re-Validation on Walk-In Cart
+  useEffect(() => {
+    if (!posPromo) return;
+    if (posSubtotal <= 0) {
+      const t = setTimeout(() => {
+        setPosPromo(null);
+        setPosPromoMsg('');
+      }, 0);
+      return () => clearTimeout(t);
+    }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      void verifyPromoOfflineSafe(posPromo.code, posSubtotal).then((res) => {
+        if (cancelled) return;
+        if (!res.valid) {
+          setPosPromo(null);
+          setPosPromoMsg(res.reason || 'Promo removed: minimum order not met');
+        } else if (res.discount !== posPromo.discount) {
+          setPosPromo({ code: posPromo.code, discount: res.discount });
+        }
+      });
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [posSubtotal, posPromo]);
+
   async function applyPosPromoCode() {
     setPosPromoMsg('');
     if (!posPromoInput.trim()) {
       setPosPromo(null);
       return;
     }
-    const res = await validatePromo(posPromoInput, posSubtotal);
+    const res = await verifyPromoOfflineSafe(posPromoInput, posSubtotal);
     if (res.valid) {
       setPosPromo({ code: posPromoInput.trim().toUpperCase(), discount: res.discount });
       setPosPromoMsg(`Applied! -${formatINR(res.discount)}`);
@@ -439,6 +503,12 @@ export default function PosPage() {
   async function submitPosBill(markReadyImmediately: boolean) {
     if (posCart.length === 0) return;
     setPosError('');
+
+    const phoneDigits = posCustomerPhone.replace(/\D/g, '');
+    if (posPayMethod === 'khata' && phoneDigits.length < 10) {
+      setPosError('10-digit customer mobile number is required for Monthly Khata Tab.');
+      return;
+    }
 
     let paymentSplit: PaymentSplit | undefined;
     if (posPayMethod === 'split') {
@@ -454,33 +524,23 @@ export default function PosPage() {
 
     setCreatingBill(true);
     try {
-      const isPaid = posPayMethod !== 'unpaid';
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName: posCustomerName.trim() || 'Walk-in Guest',
-          customerPhone: posCustomerPhone.trim() || undefined,
-          orderType: posOrderType,
-          source: posOrderSource,
-          cashierName: posCashierName.trim() || undefined,
-          items: posCart,
-          orderNote: posNote.trim(),
-          discount: posManualDisc,
-          promoCode: posPromo?.code,
-          applyLoyaltyReward: posApplyLoyalty,
-          paymentStatus: isPaid ? 'paid' : 'unpaid',
-          paymentMethod: isPaid ? posPayMethod : null,
-          paymentSplit,
-          status: markReadyImmediately ? 'completed' : 'pending',
-        }),
+      const isPaid = posPayMethod !== 'unpaid' && posPayMethod !== 'khata';
+      const data = await createOrderOfflineAware({
+        customerName: posCustomerName.trim() || 'Walk-in Guest',
+        customerPhone: phoneDigits.length >= 10 ? phoneDigits : undefined,
+        orderType: posOrderType,
+        source: posOrderSource,
+        cashierName: posCashierName.trim() || undefined,
+        items: posCart,
+        orderNote: posNote.trim(),
+        discount: posManualDisc,
+        promoCode: posPromo?.code,
+        applyLoyaltyReward: posApplyLoyalty,
+        paymentStatus: isPaid ? 'paid' : 'unpaid',
+        paymentMethod: posPayMethod === 'unpaid' ? null : posPayMethod,
+        paymentSplit,
+        status: markReadyImmediately ? 'completed' : 'pending',
       });
-      if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        setPosError(d.error || 'Could not create bill');
-        return;
-      }
-      const data = (await res.json()) as { order: Order };
       setPosCart([]);
       setPosCustomerName('');
       setPosCustomerPhone('');
@@ -496,7 +556,9 @@ export default function PosPage() {
         mode: markReadyImmediately ? 'bill' : 'kot',
       });
       broadcastSync('orders');
-      void loadAll();
+      if (!data.offline) void loadAll();
+    } catch (err) {
+      setPosError(err instanceof Error ? err.message : 'Could not create bill');
     } finally {
       setCreatingBill(false);
     }
@@ -512,6 +574,12 @@ export default function PosPage() {
   async function confirmSettlement(completeOrder: boolean) {
     if (!settlingOrder) return;
     setSettleError('');
+
+    const cleanPhone = settlePhone.replace(/\D/g, '');
+    if (settleMethod === 'khata' && cleanPhone.length < 10) {
+      setSettleError('10-digit customer mobile number is required for Monthly Khata Tab.');
+      return;
+    }
 
     let paymentSplit: PaymentSplit | undefined;
     if (settleMethod === 'split') {
@@ -529,10 +597,11 @@ export default function PosPage() {
     }
 
     const updated = await patchOrder(settlingOrder.id, {
-      paymentStatus: 'paid',
+      paymentStatus: settleMethod === 'khata' ? 'unpaid' : 'paid',
       paymentMethod: settleMethod,
       paymentSplit,
       discount: Number(settleDiscount) || 0,
+      customerPhone: cleanPhone.length >= 10 ? cleanPhone : undefined,
       status: completeOrder ? 'completed' : settlingOrder.status,
     });
     setSettlingOrder(null);
@@ -612,6 +681,15 @@ export default function PosPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <SyncStatusPill compact />
+              <Link
+                href="/display"
+                target="_blank"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-bold text-[#9B080E] hover:bg-[#FFF1EE]"
+              >
+                <Monitor className="h-3.5 w-3.5" />
+                Token TV
+              </Link>
               <button
                 onClick={() => {
                   unlockAudio();
@@ -728,11 +806,20 @@ export default function PosPage() {
                 </div>
               ) : (
                 <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  {filteredOrders.map((order) => (
+                  {filteredOrders.map((order) => {
+                    const elapsedMins =
+                      nowMs > 0
+                        ? Math.max(0, Math.floor((nowMs - new Date(order.createdAt).getTime()) / 60000))
+                        : 0;
+                    const isOverdue =
+                      (order.status === 'pending' || order.status === 'preparing') && elapsedMins > 7;
+                    return (
                     <div
                       key={order.id}
                       className={`flex flex-col justify-between rounded-3xl border bg-white p-5 shadow-xs transition ${
-                        order.status === 'ready'
+                        isOverdue
+                          ? 'border-rose-500 ring-2 ring-rose-300/75'
+                          : order.status === 'ready'
                           ? 'border-emerald-400 ring-2 ring-emerald-200/70'
                           : order.status === 'pending'
                           ? 'border-[#F7941D] ring-2 ring-[#F7941D]/45'
@@ -742,7 +829,7 @@ export default function PosPage() {
                       <div>
                         <div className="flex items-start justify-between gap-2 border-b border-[#F9E4E2] pb-3">
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="rounded-lg bg-[#C30B12] px-2.5 py-0.5 font-mono text-sm font-bold text-[#FAC50F]">
                                 #{order.tokenNumber}
                               </span>
@@ -764,6 +851,12 @@ export default function PosPage() {
                               >
                                 {order.status}
                               </span>
+                              {isOverdue ? (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                                  <Clock className="h-2.5 w-2.5" />
+                                  {elapsedMins}m SLA
+                                </span>
+                              ) : null}
                             </div>
                             <div className="mt-1.5 text-xs font-semibold text-[#5C3A3D]">
                               {order.customerName}
@@ -895,6 +988,7 @@ export default function PosPage() {
                                 setSettlingOrder(order);
                                 setSettleDiscount(String(order.discount || 0));
                                 setSettleMethod('upi');
+                                setSettlePhone(order.customerPhone ?? '');
                                 setSplitCash('0');
                                 setSplitUpi(String(order.total));
                                 setSplitCard('0');
@@ -923,19 +1017,29 @@ export default function PosPage() {
                             KOT
                           </button>
 
-                          <a
-                            href={buildWhatsappBillUrl(
-                              order,
-                              settings,
-                              typeof window !== 'undefined' ? window.location.origin : ''
-                            )}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (order.customerPhone) {
+                                window.open(
+                                  buildWhatsappBillUrl(
+                                    order,
+                                    settings,
+                                    typeof window !== 'undefined' ? window.location.origin : ''
+                                  ),
+                                  '_blank',
+                                  'noopener,noreferrer'
+                                );
+                              } else {
+                                setWaPromptOrder(order);
+                                setWaPromptPhone('');
+                              }
+                            }}
                             className="flex items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
                             title="Send Bill & Live Tracker on WhatsApp"
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
-                          </a>
+                          </button>
 
                           {(order.status === 'pending' || order.status === 'preparing') &&
                           order.paymentStatus !== 'paid' ? (
@@ -954,7 +1058,13 @@ export default function PosPage() {
 
                           {order.status === 'ready' ? (
                             <button
-                              onClick={() => void patchOrder(order.id, { status: 'completed' })}
+                              onClick={() => {
+                                if (order.paymentStatus !== 'paid' && order.paymentMethod !== 'khata') {
+                                  setUnpaidPickupOrder(order);
+                                } else {
+                                  void patchOrder(order.id, { status: 'completed' });
+                                }
+                              }}
                               className="flex items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
                             >
                               <Check className="h-3.5 w-3.5" />
@@ -976,7 +1086,8 @@ export default function PosPage() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1031,11 +1142,15 @@ export default function PosPage() {
                 </div>
 
                 <div className="mt-4 grid max-h-[60vh] gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
-                  {filteredPosMenu.map((item) => (
+                  {filteredPosMenu.map((item) => {
+                    const cap = getPosStockCap(item);
+                    const soldOut = cap !== null && cap <= 0;
+                    return (
                     <button
                       key={item.id}
                       onClick={() => addPosItem(item)}
-                      className="flex items-center justify-between rounded-2xl border border-[#F1D8D6] bg-white p-3.5 text-left shadow-xs transition hover:border-[#C30B12] hover:bg-[#FFF5F3]"
+                      disabled={soldOut}
+                      className="flex items-center justify-between rounded-2xl border border-[#F1D8D6] bg-white p-3.5 text-left shadow-xs transition hover:border-[#C30B12] hover:bg-[#FFF5F3] disabled:opacity-45"
                     >
                       <div className="min-w-0 pr-2">
                         <div className="flex items-center gap-2">
@@ -1044,13 +1159,27 @@ export default function PosPage() {
                             {item.name}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-[11px] text-[#916E71]">{item.section}</div>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#916E71]">
+                          <span>{item.section}</span>
+                          {cap !== null ? (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                cap <= 5
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {cap} left
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                       <span className="shrink-0 font-mono text-sm font-bold text-[#C30B12]">
                         {formatINR(item.price)}
                       </span>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1255,7 +1384,8 @@ export default function PosPage() {
                             | 'cash'
                             | 'upi'
                             | 'card'
-                            | 'split';
+                            | 'split'
+                            | 'khata';
                           setPosPayMethod(next);
                           if (next === 'split') {
                             setPosSplitCash(String(posTotal));
@@ -1269,6 +1399,7 @@ export default function PosPage() {
                         <option value="upi">Paid • UPI</option>
                         <option value="card">Paid • Card</option>
                         <option value="split">Paid • Split</option>
+                        <option value="khata">Monthly Khata Tab</option>
                         <option value="unpaid">Unpaid (Pay Later)</option>
                       </select>
                     </div>
@@ -1419,12 +1550,12 @@ export default function PosPage() {
             <div className="mt-4 space-y-4">
               <div>
                 <label className="text-xs font-bold uppercase text-[#6B4C4E]">Payment Mode</label>
-                <div className="mt-2 grid grid-cols-4 gap-1.5">
-                  {(['upi', 'cash', 'card', 'split'] as const).map((m) => (
+                <div className="mt-2 grid grid-cols-5 gap-1.5">
+                  {(['upi', 'cash', 'card', 'split', 'khata'] as const).map((m) => (
                     <button
                       key={m}
                       onClick={() => setSettleMethod(m)}
-                      className={`rounded-xl py-2.5 text-xs font-bold uppercase transition ${
+                      className={`rounded-xl py-2.5 text-[11px] font-bold uppercase transition ${
                         settleMethod === m
                           ? 'bg-[#C30B12] text-white'
                           : 'border border-[#ECCACA] bg-[#FFF8F6] text-[#5C3A3D]'
@@ -1435,6 +1566,22 @@ export default function PosPage() {
                   ))}
                 </div>
               </div>
+
+              {settleMethod === 'khata' ? (
+                <div className="rounded-2xl border border-[#F7941D]/50 bg-[#FFF7E8] p-3">
+                  <label className="text-[10px] font-bold uppercase text-[#8F2800]">
+                    Customer 10-Digit Mobile (Required for Monthly Khata Tab)
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    value={settlePhone}
+                    onChange={(e) => setSettlePhone(e.target.value)}
+                    placeholder="e.g. 9840012345"
+                    className="mt-1 w-full rounded-lg border border-[#ECCACA] bg-white px-3 py-2 font-mono text-xs font-bold"
+                  />
+                </div>
+              ) : null}
 
               {settleMethod === 'split' ? (
                 <div className="grid grid-cols-3 gap-2 rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] p-3">
@@ -1725,6 +1872,117 @@ export default function PosPage() {
           initialMode={receiptState.mode}
           onClose={() => setReceiptState(null)}
         />
+      ) : null}
+
+      {/* Unpaid Picked Up Guard Modal */}
+      {unpaidPickupOrder ? (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl">
+            <h3 className="font-display text-lg font-bold text-[#1B1112]">
+              Order #{unpaidPickupOrder.tokenNumber} is Unpaid!
+            </h3>
+            <p className="mt-1 text-xs text-[#6B4C4E]">
+              Amount due: <strong className="font-mono">{formatINR(unpaidPickupOrder.total)}</strong>.
+              Collect payment before marking Picked Up?
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = unpaidPickupOrder;
+                  setUnpaidPickupOrder(null);
+                  setSettlingOrder(target);
+                  setSettleDiscount(String(target.discount || 0));
+                  setSettleMethod('upi');
+                  setSettlePhone(target.customerPhone ?? '');
+                  setSplitCash('0');
+                  setSplitUpi(String(target.total));
+                  setSplitCard('0');
+                  setSettleError('');
+                }}
+                className="w-full rounded-xl bg-[#C30B12] py-2.5 text-xs font-bold text-white hover:bg-[#9B080E]"
+              >
+                Collect Payment Now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = unpaidPickupOrder;
+                  setUnpaidPickupOrder(null);
+                  void patchOrder(target.id, { status: 'completed' });
+                }}
+                className="w-full rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                Mark Picked Up Anyway (Unpaid)
+              </button>
+              <button
+                type="button"
+                onClick={() => setUnpaidPickupOrder(null)}
+                className="w-full rounded-xl border border-stone-200 py-2 text-xs font-semibold text-stone-600"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Inline WhatsApp Mobile Prompt Modal */}
+      {waPromptOrder ? (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl">
+            <h3 className="font-display text-lg font-bold text-[#1B1112]">
+              Send WhatsApp Bill &bull; #{waPromptOrder.tokenNumber}
+            </h3>
+            <p className="mt-1 text-xs text-[#6B4C4E]">
+              Enter the customer&apos;s 10-digit WhatsApp mobile to save to Loyalty &amp; send bill directly.
+            </p>
+            <input
+              type="tel"
+              inputMode="numeric"
+              value={waPromptPhone}
+              onChange={(e) => setWaPromptPhone(e.target.value)}
+              placeholder="10-digit mobile (e.g. 9840012345)"
+              className="mt-3 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3.5 py-2.5 font-mono text-sm outline-none focus:border-[#C30B12]"
+            />
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const digits = waPromptPhone.replace(/\D/g, '');
+                  const target = waPromptOrder;
+                  setWaPromptOrder(null);
+                  let updated = target;
+                  if (digits.length >= 10) {
+                    const patched = await patchOrder(target.id, { customerPhone: digits });
+                    if (patched) updated = patched;
+                    else updated = { ...target, customerPhone: digits };
+                  }
+                  window.open(
+                    buildWhatsappBillUrl(
+                      updated,
+                      settings,
+                      typeof window !== 'undefined' ? window.location.origin : ''
+                    ),
+                    '_blank',
+                    'noopener,noreferrer'
+                  );
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                <MessageCircle className="h-4 w-4" />
+                Save Mobile &amp; Open WhatsApp
+              </button>
+              <button
+                type="button"
+                onClick={() => setWaPromptOrder(null)}
+                className="w-full rounded-xl border border-stone-200 py-2 text-xs font-semibold text-stone-600"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

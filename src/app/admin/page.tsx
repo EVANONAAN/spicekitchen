@@ -34,25 +34,35 @@ import {
 import { AppNav } from '@/components/AppNav';
 import { DietaryDot } from '@/components/DietaryDot';
 import { logoutStaffSession, PinGate } from '@/components/PinGate';
-import { QrCodeBox } from '@/components/QrCodeBox';
+import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
+import { SyncStatusPill } from '@/components/SyncStatusPill';
 import { ThermalReceiptModal } from '@/components/ThermalReceipt';
 import {
   broadcastSync,
   fetchCustomers,
   fetchExpenses,
+  fetchFeedback,
   fetchHealth,
-  fetchMenu,
-  fetchOrders,
   fetchPromos,
-  fetchSettings,
   fetchSuppliers,
+  fetchZReports,
   formatDateTime,
   formatINR,
   type PublicShopSettings,
 } from '@/lib/client-api';
 import { DEFAULT_SETTINGS, SECTION_ORDER } from '@/lib/menu-seed';
+import {
+  loadCombosOfflineSafe,
+  loadMenuOfflineSafe,
+  loadOrdersOfflineSafe,
+  loadOwnerCollectionOfflineSafe,
+  loadSettingsOfflineSafe,
+  mutateOfflineAware,
+} from '@/lib/offline-store';
 import { normalizeWhatsappDigits } from '@/lib/translations';
 import type {
+  ComboBundle,
+  CustomerFeedback,
   CustomerLoyalty,
   DietaryType,
   MenuItem,
@@ -62,6 +72,7 @@ import type {
   StoreHealth,
   SupplierEntry,
   VoiceLocale,
+  ZReportEntry,
 } from '@/lib/types';
 import { announceOrderReady, unlockAudio } from '@/lib/voice';
 
@@ -83,6 +94,9 @@ export default function AdminPage() {
   const [expenses, setExpenses] = useState<PettyExpense[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierEntry[]>([]);
   const [promos, setPromos] = useState<PromoCode[]>([]);
+  const [zReports, setZReports] = useState<ZReportEntry[]>([]);
+  const [combos, setCombos] = useState<ComboBundle[]>([]);
+  const [feedbacks, setFeedbacks] = useState<CustomerFeedback[]>([]);
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [health, setHealth] = useState<StoreHealth | null>(null);
   const [todayYmd, setTodayYmd] = useState('');
@@ -103,6 +117,15 @@ export default function AdminPage() {
   const [shiftCashier, setShiftCashier] = useState('');
   const [openingFloat, setOpeningFloat] = useState('500');
   const [actualDrawerCash, setActualDrawerCash] = useState('');
+  const [milkLitres, setMilkLitres] = useState('');
+  const [khataPayAmounts, setKhataPayAmounts] = useState<Record<string, string>>({});
+  const [comboName, setComboName] = useState('');
+  const [comboNameTa, setComboNameTa] = useState('');
+  const [comboPrice, setComboPrice] = useState('');
+  const [comboPickId, setComboPickId] = useState('');
+  const [comboDraftItems, setComboDraftItems] = useState<
+    Array<{ menuItemId: string; name: string; price: number; qty: number }>
+  >([]);
   const [expCategory, setExpCategory] = useState('Milk & Dairy');
   const [expDesc, setExpDesc] = useState('');
   const [expAmount, setExpAmount] = useState('');
@@ -147,17 +170,20 @@ export default function AdminPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [m, o, s, h] = await Promise.all([
-        fetchMenu(),
-        fetchOrders(500, 'all'),
-        fetchSettings(),
-        fetchHealth(),
+      const [m, o, s, cb, h] = await Promise.all([
+        loadMenuOfflineSafe(),
+        loadOrdersOfflineSafe(500, 'all'),
+        loadSettingsOfflineSafe(),
+        loadCombosOfflineSafe(),
+        fetchHealth().catch(() => null),
       ]);
-      const [c, ex, pr, sup] = await Promise.all([
-        fetchCustomers().catch(() => []),
-        fetchExpenses().catch(() => []),
-        fetchPromos().catch(() => []),
-        fetchSuppliers().catch(() => []),
+      const [c, ex, pr, sup, zr, fb] = await Promise.all([
+        loadOwnerCollectionOfflineSafe('customers', fetchCustomers, []),
+        loadOwnerCollectionOfflineSafe('expenses', fetchExpenses, []),
+        loadOwnerCollectionOfflineSafe('promos', fetchPromos, []),
+        loadOwnerCollectionOfflineSafe('suppliers', fetchSuppliers, []),
+        loadOwnerCollectionOfflineSafe('zreports', fetchZReports, []),
+        loadOwnerCollectionOfflineSafe('feedback', fetchFeedback, []),
       ]);
       setMenu(m);
       setOrders(o);
@@ -165,9 +191,12 @@ export default function AdminPage() {
       setExpenses(ex);
       setPromos(pr);
       setSuppliers(sup);
+      setZReports(zr);
+      setCombos(cb);
+      setFeedbacks(fb);
       setSettings(s);
       setSettingsForm(s);
-      setHealth(h);
+      if (h) setHealth(h);
 
       const now = new Date();
       const yest = new Date(now.getTime() - 86400000);
@@ -313,6 +342,15 @@ export default function AdminPage() {
     const actualNum = actualDrawerCash.trim() !== '' ? Number(actualDrawerCash) : null;
     const cashVariance = actualNum !== null ? actualNum - expectedCash : null;
 
+    const teaCupsSold = validOrders.reduce(
+      (sum, o) =>
+        sum +
+        o.items
+          .filter((i) => i.section === 'Tea' || i.section === 'Coffee')
+          .reduce((s, i) => s + i.qty, 0),
+      0
+    );
+
     return {
       totalOrders: validOrders.length,
       cancelledCount: cancelledOrders.length,
@@ -335,6 +373,7 @@ export default function AdminPage() {
         .reduce((s, o) => s + o.total, 0),
       expectedCash,
       cashVariance,
+      teaCupsSold,
       topItems,
       topProfitItems,
     };
@@ -478,22 +517,35 @@ export default function AdminPage() {
 
   async function createExpense() {
     if (!expDesc.trim() || Number(expAmount) <= 0) return;
-    const res = await fetch('/api/expenses', {
+    const body = {
+      category: expCategory,
+      description: expDesc.trim(),
+      amount: Number(expAmount),
+      paidFromCash: expCash,
+    };
+    const res = await mutateOfflineAware({
+      kind: 'create_expense',
+      endpoint: '/api/expenses',
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        category: expCategory,
-        description: expDesc,
-        amount: Number(expAmount),
-        paidFromCash: expCash,
-      }),
+      body,
     });
     if (res.ok) {
-      const data = (await res.json()) as { expense: PettyExpense };
-      setExpenses((prev) => [data.expense, ...prev]);
+      const expense = (res.data?.expense as PettyExpense | undefined) ?? {
+        id: `OFF-EXP-${Date.now()}`,
+        category: body.category,
+        description: body.description,
+        amount: body.amount,
+        paidFromCash: body.paidFromCash,
+        createdAt: new Date().toISOString(),
+      };
+      setExpenses((prev) => [expense, ...prev]);
       setExpDesc('');
       setExpAmount('');
-      showToast(`Logged expense: ${data.expense.description}`);
+      showToast(
+        res.offline
+          ? `Offline: queued expense "${expense.description}"`
+          : `Logged expense: ${expense.description}`
+      );
     }
   }
 
@@ -546,25 +598,158 @@ export default function AdminPage() {
 
   async function createSupplier() {
     if (!supVendor.trim() || Number(supTotal) <= 0) return;
-    const res = await fetch('/api/suppliers', {
+    const body = {
+      vendorName: supVendor.trim(),
+      category: supCategory,
+      quantityDesc: supQty || '-',
+      totalAmount: Number(supTotal),
+      paidAmount: Number(supPaid) || 0,
+    };
+    const res = await mutateOfflineAware({
+      kind: 'create_supplier',
+      endpoint: '/api/suppliers',
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        vendorName: supVendor,
-        category: supCategory,
-        quantityDesc: supQty || '-',
-        totalAmount: Number(supTotal),
-        paidAmount: Number(supPaid) || 0,
-      }),
+      body,
     });
     if (res.ok) {
-      const data = (await res.json()) as { supplier: SupplierEntry };
-      setSuppliers((prev) => [data.supplier, ...prev]);
+      const supplier = (res.data?.supplier as SupplierEntry | undefined) ?? {
+        id: `OFF-SUP-${Date.now()}`,
+        ...body,
+        createdAt: new Date().toISOString(),
+      };
+      setSuppliers((prev) => [supplier, ...prev]);
       setSupVendor('');
       setSupQty('');
       setSupTotal('');
       setSupPaid('');
-      showToast(`Logged supplier entry for ${data.supplier.vendorName}`);
+      showToast(
+        res.offline
+          ? `Offline: queued supplier ${supplier.vendorName}`
+          : `Logged supplier entry for ${supplier.vendorName}`
+      );
+    }
+  }
+
+  async function saveClosingZReport() {
+    const actualNum = actualDrawerCash.trim() !== '' ? Number(actualDrawerCash) : analytics.expectedCash;
+    const milkNum = milkLitres.trim() !== '' ? Number(milkLitres) : null;
+    const body = {
+      periodLabel: datePreset.toUpperCase(),
+      shiftFilter,
+      cashierName: shiftCashier.trim() || 'Counter Shift',
+      openingFloat: Number(openingFloat) || 0,
+      cashSales: analytics.cashTotal,
+      upiSales: analytics.upiTotal,
+      cardSales: analytics.cardTotal,
+      khataSales: 0,
+      cashExpenses: analytics.cashExpenses,
+      expectedCash: analytics.expectedCash,
+      actualCash: actualNum,
+      variance: Math.round((actualNum - analytics.expectedCash) * 100) / 100,
+      morningMilkLitres: milkNum,
+      cupsSold: analytics.teaCupsSold,
+      totalOrders: analytics.totalOrders,
+      totalRevenue: analytics.totalRevenue,
+    };
+    const res = await mutateOfflineAware({
+      kind: 'create_zreport',
+      endpoint: '/api/zreports',
+      method: 'POST',
+      body,
+    });
+    if (res.ok) {
+      const created: ZReportEntry = (res.data?.zReport as ZReportEntry | undefined) ?? {
+        id: `OFF-ZR-${Date.now()}`,
+        ...body,
+        createdAt: new Date().toISOString(),
+      };
+      setZReports((prev) => [created, ...prev]);
+      showToast(
+        res.offline
+          ? 'Offline: queued Shift Z-Report for sync'
+          : `Saved closing Z-Report (${created.shiftFilter})`
+      );
+    }
+  }
+
+  async function deleteSavedZReport(id: string) {
+    const res = await fetch(`/api/zreports?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (res.ok) {
+      setZReports((prev) => prev.filter((z) => z.id !== id));
+    }
+  }
+
+  async function settleKhata(c: CustomerLoyalty) {
+    const amt = Number(khataPayAmounts[c.phone] ?? c.khataBalance ?? 0);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    const res = await mutateOfflineAware({
+      kind: 'pay_khata',
+      endpoint: '/api/khata',
+      method: 'POST',
+      body: { phone: c.phone, amount: amt },
+    });
+    if (res.ok) {
+      const updated = res.data?.customer as CustomerLoyalty | undefined;
+      setCustomers((prev) =>
+        prev.map((x) =>
+          x.phone === c.phone
+            ? updated ?? { ...x, khataBalance: Math.max(0, (x.khataBalance ?? 0) - amt) }
+            : x
+        )
+      );
+      setKhataPayAmounts((prev) => ({ ...prev, [c.phone]: '' }));
+      showToast(`Recorded ₹${amt} Khata payment for ${c.name}`);
+    }
+  }
+
+  async function createComboBundle() {
+    if (!comboName.trim() || comboDraftItems.length === 0 || Number(comboPrice) <= 0) return;
+    const originalPrice = comboDraftItems.reduce((s, i) => s + i.price * i.qty, 0);
+    const body = {
+      name: comboName.trim(),
+      nameTa: comboNameTa.trim() || undefined,
+      description: comboDraftItems.map((i) => `${i.qty}x ${i.name}`).join(' + '),
+      items: comboDraftItems.map(({ menuItemId, name, qty }) => ({ menuItemId, name, qty })),
+      price: Number(comboPrice),
+      originalPrice: originalPrice || Number(comboPrice),
+      active: true,
+      featured: true,
+    };
+    const res = await fetch('/api/combos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { combo: ComboBundle };
+      setCombos((prev) => [...prev, data.combo]);
+      setComboName('');
+      setComboNameTa('');
+      setComboPrice('');
+      setComboDraftItems([]);
+      broadcastSync('menu');
+      showToast(`Created combo "${data.combo.name}"`);
+    }
+  }
+
+  async function toggleComboBundle(combo: ComboBundle) {
+    const res = await fetch('/api/combos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...combo, active: !combo.active }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { combo: ComboBundle };
+      setCombos((prev) => prev.map((c) => (c.id === combo.id ? data.combo : c)));
+      broadcastSync('menu');
+    }
+  }
+
+  async function removeComboBundle(id: string) {
+    const res = await fetch(`/api/combos?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (res.ok) {
+      setCombos((prev) => prev.filter((c) => c.id !== id));
+      broadcastSync('menu');
     }
   }
 
@@ -868,7 +1053,8 @@ export default function AdminPage() {
               ) : null}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <SyncStatusPill compact />
               <div className="no-scrollbar flex w-full gap-1 overflow-x-auto rounded-2xl bg-[#FFF1EE] p-1 lg:w-auto">
                 {(
                   [
@@ -1173,7 +1359,7 @@ export default function AdminPage() {
                           {formatINR(analytics.upiTotal + analytics.cardTotal)}
                         </span>
                       </div>
-                      {analytics.cashVariance !== null ? (
+                    {analytics.cashVariance !== null ? (
                         <div className="flex justify-between border-t border-[#F1D8D6] pt-2 text-sm font-bold">
                           <span>Drawer Variance</span>
                           <span
@@ -1189,6 +1375,101 @@ export default function AdminPage() {
                         </div>
                       ) : null}
                     </div>
+
+                    {/* Milk / Tea Yield Tracker + Save Z-Report */}
+                    <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-[#F1D8D6] bg-white p-3">
+                      <div>
+                        <label className="text-[11px] font-bold text-[#6B4C4E]">
+                          Milk Used (Litres)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={milkLitres}
+                          onChange={(e) => setMilkLitres(e.target.value)}
+                          placeholder="e.g. 20"
+                          className="mt-1 w-full rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-1.5 font-mono text-xs font-bold"
+                        />
+                      </div>
+                      <div className="flex flex-col justify-center">
+                        <div className="text-[11px] font-bold text-[#6B4C4E]">
+                          Tea/Coffee Yield ({analytics.teaCupsSold} cups)
+                        </div>
+                        <div className="font-mono text-sm font-extrabold text-[#C30B12]">
+                          {Number(milkLitres) > 0
+                            ? `${(analytics.teaCupsSold / Number(milkLitres)).toFixed(1)} cups / L`
+                            : 'Enter milk L to check'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => void saveClosingZReport()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-bold text-white hover:bg-[#9B080E]"
+                      >
+                        <Save className="h-3.5 w-3.5 text-[#FAC50F]" />
+                        Save Closing Shift Z-Report
+                      </button>
+                    </div>
+
+                    {zReports.length > 0 ? (
+                      <div className="mt-4 space-y-1.5 border-t border-[#F1D8D6] pt-3">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#6B4C4E]">
+                          Saved Shift Closings
+                        </div>
+                        <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                          {zReports.slice(0, 8).map((zr) => {
+                            const varianceVal = zr.variance ?? 0;
+                            return (
+                            <div
+                              key={zr.id}
+                              className="flex items-center justify-between rounded-xl bg-[#FFF8F6] px-3 py-2 text-[11px]"
+                            >
+                              <div>
+                                <span className="font-bold uppercase text-[#1B1112]">
+                                  {zr.shiftFilter}
+                                </span>{' '}
+                                &bull; {zr.cashierName || 'Counter'} &bull;{' '}
+                                <span className="text-[#6B4C4E]">
+                                  {formatDateTime(zr.createdAt)}
+                                </span>
+                                {zr.morningMilkLitres ? (
+                                  <span className="ml-1.5 font-semibold text-[#8F2800]">
+                                    ({zr.cupsSold ?? 0} cups / {zr.morningMilkLitres}L)
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold text-[#1B1112]">
+                                  {formatINR(zr.actualCash ?? zr.expectedCash)}
+                                </span>
+                                <span
+                                  className={`font-mono font-bold ${
+                                    Math.abs(varianceVal) < 1
+                                      ? 'text-emerald-700'
+                                      : 'text-rose-700'
+                                  }`}
+                                >
+                                  ({varianceVal >= 0 ? '+' : ''}
+                                  {formatINR(varianceVal)})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void deleteSavedZReport(zr.id)}
+                                  className="text-stone-400 hover:text-rose-700"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
 
                   {/* Petty Cash Expense Logger */}
@@ -1904,9 +2185,273 @@ export default function AdminPage() {
             </div>
           ) : null}
 
-          {/* MARKETING, PROMO CODES & LOYALTY TAB */}
+          {/* MARKETING, PROMO CODES, COMBOS, KHATA & FEEDBACK TAB */}
           {!loading && tab === 'marketing' ? (
             <div className="mt-6 space-y-6">
+              {/* Monthly Office / Shop Khata Accounts */}
+              <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                      Monthly Khata Accounts (Office &amp; Regular Credit)
+                    </h2>
+                    <p className="text-xs text-[#6B4C4E]">
+                      Nearby offices &amp; regulars who settle bills weekly or monthly via UPI/WhatsApp.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-[#FFF7E8] px-3 py-1 font-mono text-xs font-extrabold text-[#C30B12]">
+                    Total Receivable:{' '}
+                    {formatINR(
+                      customers.reduce((s, c) => s + (c.khataBalance ?? 0), 0)
+                    )}
+                  </span>
+                </div>
+
+                {customers.filter((c) => (c.khataBalance ?? 0) > 0).length === 0 ? (
+                  <p className="mt-3 text-xs text-[#6B4C4E]">
+                    No pending Khata balances right now. Select &ldquo;Monthly Khata Tab&rdquo; in
+                    POS billing to put a regular guest on credit.
+                  </p>
+                ) : (
+                  <div className="mt-4 space-y-2">
+                    {customers
+                      .filter((c) => (c.khataBalance ?? 0) > 0)
+                      .map((c) => {
+                        const bal = c.khataBalance ?? 0;
+                        const waDigits = normalizeWhatsappDigits(c.phone);
+                        const upiLink = settings.upiId
+                          ? buildUpiUri({
+                              upiId: settings.upiId,
+                              shopName: settings.shopName,
+                              amount: bal,
+                              orderId: `KHATA-${c.phone.slice(-4)}`,
+                            })
+                          : '';
+                        const waStatement = `Vanakkam ${c.name}! Your Monthly Khata Tab balance at ${settings.shopName}, Pammal is *₹${bal}*.${
+                          settings.upiId ? ` Pay via UPI ID: *${settings.upiId}*` : ''
+                        }${upiLink ? `\nUPI Link: ${upiLink}` : ''}\nThank you!`;
+                        return (
+                          <div
+                            key={c.phone}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] p-3.5 text-xs"
+                          >
+                            <div>
+                              <div className="font-bold text-[#1B1112]">
+                                {c.name} &bull; <span className="font-mono">{c.phone}</span>
+                              </div>
+                              <div className="mt-0.5 font-mono text-sm font-extrabold text-[#C30B12]">
+                                Due: {formatINR(bal)}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <a
+                                href={`https://wa.me/${waDigits}?text=${encodeURIComponent(
+                                  waStatement
+                                )}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                WhatsApp Bill
+                              </a>
+                              <input
+                                type="number"
+                                min={1}
+                                value={khataPayAmounts[c.phone] ?? String(bal)}
+                                onChange={(e) =>
+                                  setKhataPayAmounts((prev) => ({
+                                    ...prev,
+                                    [c.phone]: e.target.value,
+                                  }))
+                                }
+                                className="w-24 rounded-xl border border-[#ECCACA] bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void settleKhata(c)}
+                                className="rounded-xl bg-[#C30B12] px-3 py-1.5 font-bold text-white hover:bg-[#9B080E]"
+                              >
+                                Record Paid
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
+              {/* Combo Bundles Builder */}
+              <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                  Combo Bundles Builder
+                </h2>
+                <p className="mt-0.5 text-xs text-[#6B4C4E]">
+                  Publish bundled chai + snack offers to the public Website &amp; Counter Kiosk.
+                </p>
+
+                <div className="mt-3 grid gap-2 sm:grid-cols-12">
+                  <input
+                    type="text"
+                    value={comboName}
+                    onChange={(e) => setComboName(e.target.value)}
+                    placeholder="Combo Name (e.g. Evening Chai + Vada Pav)"
+                    className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-semibold sm:col-span-4"
+                  />
+                  <input
+                    type="text"
+                    value={comboNameTa}
+                    onChange={(e) => setComboNameTa(e.target.value)}
+                    placeholder="Tamil Name (optional)"
+                    className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs sm:col-span-3"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={comboPrice}
+                    onChange={(e) => setComboPrice(e.target.value)}
+                    placeholder="Bundle ₹"
+                    className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 font-mono text-xs font-bold sm:col-span-2"
+                  />
+                  <select
+                    value={comboPickId}
+                    onChange={(e) => {
+                      const picked = menu.find((m) => m.id === e.target.value);
+                      setComboPickId('');
+                      if (!picked) return;
+                      setComboDraftItems((prev) => {
+                        const existing = prev.find((i) => i.menuItemId === picked.id);
+                        if (existing) {
+                          return prev.map((i) =>
+                            i.menuItemId === picked.id ? { ...i, qty: i.qty + 1 } : i
+                          );
+                        }
+                        return [
+                          ...prev,
+                          { menuItemId: picked.id, name: picked.name, price: picked.price, qty: 1 },
+                        ];
+                      });
+                    }}
+                    className="rounded-xl border border-[#ECCACA] bg-[#FFF8F6] px-3 py-2 text-xs font-semibold sm:col-span-3"
+                  >
+                    <option value="">+ Add item to combo...</option>
+                    {menu
+                      .filter((m) => m.available)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} (₹{m.price})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                {comboDraftItems.length > 0 ? (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#FFF8F6] p-3 text-xs">
+                    <div className="flex flex-wrap gap-1.5">
+                      {comboDraftItems.map((ci) => (
+                        <span
+                          key={ci.menuItemId}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFEBD2] px-2.5 py-1 font-bold text-[#5C1A00]"
+                        >
+                          {ci.qty}x {ci.name}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setComboDraftItems((prev) =>
+                                prev.filter((x) => x.menuItemId !== ci.menuItemId)
+                              )
+                            }
+                            className="text-rose-700"
+                          >
+                            &times;
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void createComboBundle()}
+                      className="rounded-xl bg-[#C30B12] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#9B080E]"
+                    >
+                      Save Combo Bundle
+                    </button>
+                  </div>
+                ) : null}
+
+                {combos.length > 0 ? (
+                  <div className="mt-3 space-y-1.5">
+                    {combos.map((cb) => (
+                      <div
+                        key={cb.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FFF8F6] px-3.5 py-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold text-[#1B1112]">{cb.name}</span>
+                          <span className="ml-2 text-[#6B4C4E]">{cb.description}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-[#C30B12]">
+                            {formatINR(cb.price)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void toggleComboBundle(cb)}
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                              cb.active
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : 'bg-stone-200 text-stone-600'
+                            }`}
+                          >
+                            {cb.active ? 'Active' : 'Paused'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void removeComboBundle(cb.id)}
+                            className="text-stone-400 hover:text-rose-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Private Customer Feedback (1-3 Star Review Gate) */}
+              {feedbacks.length > 0 ? (
+                <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
+                  <div className="flex items-center gap-2">
+                    <Star className="h-5 w-5 text-[#F7941D]" />
+                    <h2 className="font-display text-xl font-bold text-[#1B1112]">
+                      Private Customer Feedback Inbox (1&ndash;3&#9733; Gate)
+                    </h2>
+                  </div>
+                  <div className="mt-3 space-y-2">
+                    {feedbacks.map((fb) => (
+                      <div
+                        key={fb.id}
+                        className="rounded-2xl border border-[#F1D8D6] bg-[#FFF8F6] p-3.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[#1B1112]">
+                            {'★'.repeat(fb.rating)} &bull; Token #{fb.tokenNumber ?? '-'} &bull;{' '}
+                            {fb.customerName} {fb.customerPhone ? `(${fb.customerPhone})` : ''}
+                          </span>
+                          <span className="text-[11px] text-[#6B4C4E]">
+                            {formatDateTime(fb.createdAt)}
+                          </span>
+                        </div>
+                        {fb.comment ? (
+                          <p className="mt-1 text-[#5C3A3D]">{fb.comment}</p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
               {/* Promo Codes & Attribution */}
               <div className="rounded-3xl border border-[#F1D8D6] bg-white p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2374,7 +2919,7 @@ export default function AdminPage() {
 
                   <div className="space-y-2">
                     <div className="text-xs font-bold text-[#1B1112]">Thermal Printer Setup</div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-2">
                       <select
                         value={settingsForm.paperWidth ?? '58mm'}
                         onChange={(e) =>
@@ -2400,6 +2945,19 @@ export default function AdminPage() {
                       >
                         <option value={1}>1 Copy</option>
                         <option value={2}>2 Copies</option>
+                      </select>
+                      <select
+                        value={settingsForm.printerMode ?? 'browser'}
+                        onChange={(e) =>
+                          setSettingsForm({
+                            ...settingsForm,
+                            printerMode: e.target.value as 'browser' | 'webserial_58mm',
+                          })
+                        }
+                        className="rounded-xl border border-[#ECCACA] bg-white px-2.5 py-2 text-xs font-bold"
+                      >
+                        <option value="browser">Browser Print</option>
+                        <option value="webserial_58mm">Direct USB 58mm</option>
                       </select>
                     </div>
                     <label className="flex items-center justify-between pt-1 text-xs font-semibold text-[#5C3A3D]">

@@ -1,11 +1,15 @@
 import { Suspense } from 'react';
 import { connection } from 'next/server';
-import { getSettings, listMenuItems } from '@/lib/db';
+import { getSettings, listCombos, listMenuItems } from '@/lib/db';
 import { WebsiteView } from '@/components/WebsiteView';
 
 async function LiveWebsiteContent() {
   await connection();
-  const [menu, settings] = await Promise.all([listMenuItems(), getSettings()]);
+  const [menu, settings, combos] = await Promise.all([
+    listMenuItems(),
+    getSettings(),
+    listCombos(),
+  ]);
   const { staffPin, ownerPin, ...safeRest } = settings;
   const publicSettings = {
     ...safeRest,
@@ -14,7 +18,7 @@ async function LiveWebsiteContent() {
     hasOwnerPin: Boolean(ownerPin),
   };
 
-  return <WebsiteView initialMenu={menu} settings={publicSettings} />;
+  return <WebsiteView initialMenu={menu} initialCombos={combos} settings={publicSettings} />;
 }
 
 export default function HomePage() {

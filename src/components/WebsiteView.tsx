@@ -7,6 +7,8 @@ import {
   Coffee,
   Flame,
   MapPin,
+  MessageCircle,
+  PackageCheck,
   Phone,
   Search,
   Sparkles,
@@ -22,10 +24,11 @@ import {
   getMenuName,
   getNoteLabel,
   getSectionName,
+  normalizeWhatsappDigits,
   useAppLanguage,
 } from '@/lib/i18n';
 import { SECTION_ORDER } from '@/lib/menu-seed';
-import type { DietaryType, MenuItem } from '@/lib/types';
+import type { ComboBundle, DietaryType, MenuItem } from '@/lib/types';
 
 const MARQUEE_TAGS = [
   'SPL. CHAI ₹20',
@@ -38,6 +41,19 @@ const MARQUEE_TAGS = [
   'OREO THICK SHAKE ₹85',
   'CHICKEN MOMOS ₹90',
   'PANEER TIKKA PIZZA ₹140',
+];
+
+const MARQUEE_TAGS_TA = [
+  'ஸ்பெஷல் டீ ₹20',
+  'மசாலா டீ ₹25',
+  'இஞ்சி டீ ₹25',
+  'பில்டர் காபி ₹30',
+  'மும்பை பானி பூரி ₹35',
+  'சூடான வடா பாவ் ₹60',
+  'பெரி பெரி பிரைஸ் ₹80',
+  'ஓரியோ திக் ஷேக் ₹85',
+  'சிக்கன் மோமோஸ் ₹90',
+  'பன்னீர் டிக்கா பீட்சா ₹140',
 ];
 
 function SteamingChaiScene() {
@@ -116,9 +132,11 @@ function SteamingChaiScene() {
 
 export function WebsiteView({
   initialMenu,
+  initialCombos = [],
   settings,
 }: {
   initialMenu: MenuItem[];
+  initialCombos?: ComboBundle[];
   settings: PublicShopSettings;
 }) {
   const [lang] = useAppLanguage();
@@ -126,6 +144,28 @@ export function WebsiteView({
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryType>('all');
   const [activeSection, setActiveSection] = useState<string>('All');
   const [heroNotePreview, setHeroNotePreview] = useState<string>('Low Sugar');
+  const [flaskDrink, setFlaskDrink] = useState<'Masala Tea' | 'Filter Coffee' | 'Ginger Tea'>('Masala Tea');
+  const [flaskCups, setFlaskCups] = useState<10 | 25 | 50>(25);
+  const [snackBox, setSnackBox] = useState<'none' | 'samosa' | 'vadapav'>('samosa');
+
+  const flaskUnitPrice = flaskDrink === 'Filter Coffee' ? 30 : 25;
+  const snackUnitPrice = snackBox === 'samosa' ? 25 : snackBox === 'vadapav' ? 55 : 0;
+  const cateringEstimate =
+    flaskCups * flaskUnitPrice + (snackBox === 'none' ? 0 : flaskCups * snackUnitPrice);
+  const shopWaDigits = normalizeWhatsappDigits(settings.whatsappNumber) || '919958824308';
+  const cateringWaUrl = `https://wa.me/${shopWaDigits}?text=${encodeURIComponent(
+    `Hello ${settings.shopName}! Office Tea Flask & Catering Inquiry:\n- ${flaskCups} Cups ${flaskDrink}\n${
+      snackBox !== 'none'
+        ? `- ${flaskCups} pcs ${snackBox === 'samosa' ? 'Punjabi Samosa' : 'Mumbai Vada Pav'}\n`
+        : ''
+    }Estimated Total: ₹${cateringEstimate}\nPlease confirm availability!`
+  )}`;
+
+  const activeCombos = useMemo(
+    () => initialCombos.filter((c) => c.active),
+    [initialCombos]
+  );
+  const activeMarquee = lang === 'ta' ? MARQUEE_TAGS_TA : MARQUEE_TAGS;
   const jsonLd = useMemo(
     () => ({
       '@context': 'https://schema.org',
@@ -369,7 +409,7 @@ export function WebsiteView({
         {/* Continuous Moving Café Marquee Strip */}
         <div className="overflow-hidden border-t border-[#F1D8D6] bg-[#C30B12] py-2.5 text-white">
           <div className="flex w-max animate-cafe-marquee items-center gap-8 whitespace-nowrap text-xs font-bold tracking-widest uppercase">
-            {[...MARQUEE_TAGS, ...MARQUEE_TAGS].map((tag, idx) => (
+            {[...activeMarquee, ...activeMarquee].map((tag, idx) => (
               <span key={idx} className="inline-flex items-center gap-3">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#FAC50F]" />
                 <span>{tag}</span>
@@ -430,6 +470,147 @@ export function WebsiteView({
               </div>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Pammal Combos & Office Tea Flask Catering */}
+      <section className="mx-auto max-w-7xl px-4 pb-12 sm:px-6">
+        <div className="grid gap-6 lg:grid-cols-12">
+          {activeCombos.length > 0 ? (
+            <div className="rounded-3xl border border-[#F1D8D6] bg-white/95 p-5 shadow-xs lg:col-span-6">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-[#C30B12]">
+                    {lang === 'ta' ? 'சிறப்பு காம்போ தொகுப்புகள்' : 'Value Combo Deals'}
+                  </span>
+                  <h2 className="mt-0.5 font-display text-2xl font-bold text-[#1B1112]">
+                    {lang === 'ta' ? 'பம்மல் காம்போ சலுகைகள்' : 'Counter Combo Bundles'}
+                  </h2>
+                </div>
+                <Link
+                  href="/kiosk"
+                  className="rounded-xl bg-[#C30B12] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#9B080E]"
+                >
+                  {lang === 'ta' ? 'டேப்லெட்டில் ஆர்டர்' : 'Order on Kiosk'}
+                </Link>
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {activeCombos.map((combo) => (
+                  <div
+                    key={combo.id}
+                    className="flex flex-col justify-between rounded-2xl border border-[#F7941D]/45 bg-[#FFF8F6] p-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FAC50F]/35 px-2 py-0.5 text-[10px] font-extrabold text-[#5C1A00]">
+                          <PackageCheck className="h-3 w-3" />
+                          {lang === 'ta' ? 'காம்போ' : 'COMBO'}
+                        </span>
+                        <span className="font-mono text-base font-extrabold text-[#C30B12]">
+                          {formatINR(combo.price)}
+                        </span>
+                      </div>
+                      <h3 className="mt-2 text-sm font-bold text-[#1B1112]">
+                        {lang === 'ta' && combo.nameTa ? combo.nameTa : combo.name}
+                      </h3>
+                      <p className="mt-1 text-xs text-[#6B4C4E]">{combo.description}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div
+            className={`rounded-3xl border border-[#F1D8D6] bg-gradient-to-br from-[#FFF7E8] via-white to-[#FFF8F6] p-5 shadow-xs ${
+              activeCombos.length > 0 ? 'lg:col-span-6' : 'lg:col-span-12'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-widest text-[#C30B12]">
+                  {lang === 'ta' ? 'அலுவலக & நிகழ்வு பிளாஸ்க்' : 'Tea Flask & Office Pre-Order'}
+                </span>
+                <h2 className="mt-0.5 font-display text-2xl font-bold text-[#1B1112]">
+                  {lang === 'ta' ? 'டீ பிளாஸ்க் & ஸ்நாக்ஸ் மதிப்பீடு' : 'Bulk Tea Flask Calculator'}
+                </h2>
+              </div>
+              <span className="rounded-full bg-[#C30B12] px-3 py-1 font-mono text-sm font-bold text-[#FAC50F]">
+                Est. {formatINR(cateringEstimate)}
+              </span>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase text-[#6B4C4E]">
+                  {lang === 'ta' ? 'பானம்' : 'Hot Flask'}
+                </label>
+                <select
+                  value={flaskDrink}
+                  onChange={(e) =>
+                    setFlaskDrink(e.target.value as 'Masala Tea' | 'Filter Coffee' | 'Ginger Tea')
+                  }
+                  className="w-full rounded-xl border border-[#EED2D0] bg-white px-3 py-2 text-xs font-semibold text-[#1B1112]"
+                >
+                  <option value="Masala Tea">Masala Tea (₹25/cup)</option>
+                  <option value="Ginger Tea">Ginger Tea (₹25/cup)</option>
+                  <option value="Filter Coffee">Filter Coffee (₹30/cup)</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase text-[#6B4C4E]">
+                  {lang === 'ta' ? 'கப் எண்ணிக்கை' : 'Cup Count'}
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([10, 25, 50] as const).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setFlaskCups(n)}
+                      className={`rounded-xl py-2 text-xs font-bold transition ${
+                        flaskCups === n
+                          ? 'bg-[#C30B12] text-white'
+                          : 'border border-[#EED2D0] bg-white text-[#5C1A00]'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase text-[#6B4C4E]">
+                  {lang === 'ta' ? 'கூடுதல் ஸ்நாக்ஸ்' : 'Snack Box'}
+                </label>
+                <select
+                  value={snackBox}
+                  onChange={(e) => setSnackBox(e.target.value as 'none' | 'samosa' | 'vadapav')}
+                  className="w-full rounded-xl border border-[#EED2D0] bg-white px-3 py-2 text-xs font-semibold text-[#1B1112]"
+                >
+                  <option value="samosa">Punjabi Samosa (+₹25/pc)</option>
+                  <option value="vadapav">Mumbai Vada Pav (+₹55/pc)</option>
+                  <option value="none">Flask Only</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#F1D8D6] pt-3">
+              <span className="text-xs text-[#6B4C4E]">
+                {lang === 'ta'
+                  ? `பம்மல் சுற்றுவட்டார அலுவலகங்களுக்கு சூடான பிளாஸ்க் (${settings.whatsappNumber})`
+                  : `Delivered hot in thermal flasks around Pammal (${settings.whatsappNumber})`}
+              </span>
+              <a
+                href={cateringWaUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                <MessageCircle className="h-4 w-4" />
+                {lang === 'ta' ? 'வாட்ஸ்அப்பில் முன்பதிவு செய்க' : 'Send Flask Inquiry on WhatsApp'}
+              </a>
+            </div>
+          </div>
         </div>
       </section>
 

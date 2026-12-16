@@ -62,6 +62,7 @@ export async function POST(req: Request) {
   const startedAt = performance.now();
   try {
     const body = (await req.json()) as {
+      clientRequestId?: string;
       customerName?: string;
       customerPhone?: string;
       tableLabel?: string;
@@ -93,6 +94,7 @@ export async function POST(req: Request) {
       source === 'pos' ||
       source === 'swiggy' ||
       source === 'zomato' ||
+      body.paymentMethod === 'khata' ||
       body.paymentStatus === 'paid' ||
       Number(body.discount ?? 0) > 0 ||
       (body.status !== undefined && body.status !== 'pending');
@@ -107,6 +109,16 @@ export async function POST(req: Request) {
         return NextResponse.json(
           { error: 'Too many orders from this device. Please wait a moment.' },
           { status: 429 }
+        );
+      }
+    }
+
+    if (body.paymentMethod === 'khata') {
+      const digits = (body.customerPhone ?? '').replace(/\D/g, '');
+      if (digits.length < 10) {
+        return NextResponse.json(
+          { error: '10-digit mobile number is required for Monthly Khata Tab orders' },
+          { status: 400 }
         );
       }
     }
@@ -192,6 +204,7 @@ export async function POST(req: Request) {
     }
 
     const result = await createOrder({
+      clientRequestId: body.clientRequestId,
       customerName: body.customerName?.slice(0, 60),
       customerPhone: body.customerPhone,
       tableLabel: body.tableLabel?.slice(0, 30),

@@ -20,6 +20,7 @@ import {
   formatINR,
   type PublicShopSettings,
 } from '@/lib/client-api';
+import { mutateOfflineAware } from '@/lib/offline-store';
 import {
   getNoteLabel,
   getStatusLabel,
@@ -40,6 +41,33 @@ function TrackOrderContent({
   const [settings, setSettings] = useState<PublicShopSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
   const [claiming, setClaiming] = useState(false);
+  const [selectedStars, setSelectedStars] = useState<number>(0);
+  const [feedbackComment, setFeedbackComment] = useState('');
+  const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
+  const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
+
+  async function submitPrivateFeedback() {
+    if (!order || selectedStars < 1) return;
+    setFeedbackSubmitting(true);
+    try {
+      await mutateOfflineAware({
+        kind: 'submit_feedback',
+        endpoint: '/api/feedback',
+        method: 'POST',
+        body: {
+          orderId: order.id,
+          tokenNumber: order.tokenNumber,
+          customerName: order.customerName,
+          customerPhone: order.customerPhone,
+          rating: selectedStars,
+          comment: feedbackComment.trim(),
+        },
+      });
+      setFeedbackSubmitted(true);
+    } finally {
+      setFeedbackSubmitting(false);
+    }
+  }
 
   const loadOrder = useCallback(async () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -304,25 +332,104 @@ function TrackOrderContent({
                 : `Message ${settings.shopName} on WhatsApp (${settings.whatsappNumber || settings.phone})`}
             </a>
 
-            {settings.googleReviewUrl ? (
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3.5">
-                <div>
-                  <div className="flex items-center gap-1 text-xs font-bold text-[#8F2800]">
-                    <Star className="h-3.5 w-3.5 fill-[#FAC50F] text-[#F7941D]" />
-                    {lang === 'ta' ? 'டீ பிடித்திருந்ததா?' : 'Loved your chai?'}
-                  </div>
-                  <a
-                    href={settings.googleReviewUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-1 inline-block text-xs font-bold text-[#C30B12] underline"
-                  >
-                    {lang === 'ta' ? 'Google Review தரவும் →' : 'Leave a 5-Star Google Review →'}
-                  </a>
-                </div>
-                <QrCodeBox value={settings.googleReviewUrl} size={64} alt="Google Review QR" />
+            {/* Smart 1-5 Star Review Gate */}
+            <div className="mt-4 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-4">
+              <div className="text-xs font-bold text-[#8F2800]">
+                {lang === 'ta'
+                  ? 'உங்கள் டீ & சேவை அனுபவத்தை மதிப்பிடவும்'
+                  : 'Rate your experience today'}
               </div>
-            ) : null}
+              <div className="mt-2 flex items-center gap-1.5">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <button
+                    key={star}
+                    type="button"
+                    onClick={() => {
+                      setSelectedStars(star);
+                      setFeedbackSubmitted(false);
+                    }}
+                    aria-label={`Rate ${star} stars`}
+                    className="rounded-lg p-1 transition hover:scale-110"
+                  >
+                    <Star
+                      className={`h-6 w-6 ${
+                        star <= selectedStars
+                          ? 'fill-[#FAC50F] text-[#F7941D]'
+                          : 'text-[#D6B9B6]'
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+
+              {selectedStars >= 4 ? (
+                <div className="mt-3 flex items-center justify-between gap-3 border-t border-[#F7941D]/30 pt-3">
+                  <div>
+                    <div className="text-xs font-bold text-emerald-800">
+                      {lang === 'ta'
+                        ? 'மகிழ்ச்சி! எங்கள் Google பக்கத்தில் 5★ கருத்து பகிருங்கள்:'
+                        : 'So glad you loved it! Share a quick Google Review:'}
+                    </div>
+                    {settings.googleReviewUrl ? (
+                      <a
+                        href={settings.googleReviewUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-block rounded-xl bg-[#C30B12] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#9B080E]"
+                      >
+                        {lang === 'ta' ? 'Google Review தரவும் →' : 'Post Google Review →'}
+                      </a>
+                    ) : null}
+                  </div>
+                  {settings.googleReviewUrl ? (
+                    <QrCodeBox value={settings.googleReviewUrl} size={64} alt="Google Review QR" />
+                  ) : null}
+                </div>
+              ) : null}
+
+              {selectedStars >= 1 && selectedStars <= 3 ? (
+                <div className="mt-3 border-t border-[#F7941D]/30 pt-3">
+                  {feedbackSubmitted ? (
+                    <div className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+                      {lang === 'ta'
+                        ? 'நன்றி! உங்கள் கருத்து உரிமையாளருக்கு தனிப்பட்ட முறையில் அனுப்பப்பட்டது.'
+                        : 'Thank you! Your private note has been sent directly to the shop owner.'}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-[#5C1A00]">
+                        {lang === 'ta'
+                          ? 'நாம் எதை மேம்படுத்தலாம்? (உரிமையாளருக்கு மட்டும் தெரியும்)'
+                          : 'Tell the shop owner directly what we can fix:'}
+                      </p>
+                      <textarea
+                        rows={2}
+                        value={feedbackComment}
+                        onChange={(e) => setFeedbackComment(e.target.value)}
+                        placeholder={
+                          lang === 'ta'
+                            ? 'சர்க்கரை அளவு, சுவை, அல்லது நேரம் பற்றி எழுதுங்கள்...'
+                            : 'Share sugar, taste, or wait-time feedback...'
+                        }
+                        className="w-full rounded-xl border border-[#EED2D0] bg-white px-3 py-2 text-xs text-[#1B1112]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void submitPrivateFeedback()}
+                        disabled={feedbackSubmitting}
+                        className="rounded-xl bg-[#C30B12] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#9B080E] disabled:opacity-50"
+                      >
+                        {feedbackSubmitting
+                          ? 'Sending...'
+                          : lang === 'ta'
+                          ? 'உரிமையாளருக்கு அனுப்பு'
+                          : 'Send Private Feedback'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
 
             <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF8F6] p-3 text-[11px] text-[#6B4C4E]">
               <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#C30B12]" />

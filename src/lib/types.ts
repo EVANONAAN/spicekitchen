@@ -39,7 +39,7 @@ export type OrderStatus =
   | 'cancelled';
 
 export type PaymentStatus = 'unpaid' | 'paid';
-export type PaymentMethod = 'cash' | 'upi' | 'card' | 'split' | null;
+export type PaymentMethod = 'cash' | 'upi' | 'card' | 'split' | 'khata' | null;
 export type OrderSource = 'kiosk' | 'pos' | 'website' | 'swiggy' | 'zomato';
 export type OrderType = 'dine-in' | 'takeaway';
 export type VoiceLocale = 'en-IN' | 'ta-IN' | 'hi-IN';
@@ -55,6 +55,7 @@ export interface PaymentSplit {
 export interface Order {
   id: string;
   tokenNumber: number;
+  clientRequestId?: string;
   createdAt: string;
   updatedAt: string;
   readyAt: string | null;
@@ -92,8 +93,54 @@ export interface CustomerLoyalty {
   visits: number;
   rewardsRedeemed: number;
   totalSpent: number;
+  khataBalance: number;
   lastOrderId: string;
   lastVisitAt: string;
+}
+
+export interface ZReportEntry {
+  id: string;
+  clientRequestId?: string;
+  createdAt: string;
+  periodLabel: string;
+  shiftFilter: 'all' | 'morning' | 'evening';
+  cashierName?: string;
+  openingFloat: number;
+  cashSales: number;
+  upiSales: number;
+  cardSales: number;
+  khataSales: number;
+  cashExpenses: number;
+  expectedCash: number;
+  actualCash: number | null;
+  variance: number | null;
+  morningMilkLitres: number | null;
+  cupsSold: number;
+  totalOrders: number;
+  totalRevenue: number;
+}
+
+export interface ComboBundle {
+  id: string;
+  name: string;
+  nameTa?: string;
+  description?: string;
+  items: Array<{ menuItemId?: string; name: string; qty: number }>;
+  price: number;
+  originalPrice: number;
+  active: boolean;
+  featured: boolean;
+}
+
+export interface CustomerFeedback {
+  id: string;
+  orderId: string;
+  tokenNumber: number;
+  createdAt: string;
+  customerName: string;
+  customerPhone?: string;
+  rating: number;
+  comment: string;
 }
 
 export interface PettyExpense {
@@ -165,6 +212,7 @@ export interface ShopSettings {
   paperWidth: '58mm' | '80mm';
   receiptCopies: 1 | 2;
   autoPrintKotOnKioskOrder: boolean;
+  printerMode: 'browser' | 'webserial_58mm';
   staffPin: string;
   ownerPin: string;
   requirePin: boolean;

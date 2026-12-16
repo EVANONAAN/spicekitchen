@@ -24,6 +24,7 @@ export async function POST(req: Request) {
     const denied = requireRoleResponse(req, settings, 'owner');
     if (denied) return denied;
     const body = (await req.json()) as {
+      clientRequestId?: string;
       category?: string;
       description?: string;
       amount?: number;
@@ -36,6 +37,7 @@ export async function POST(req: Request) {
       );
     }
     const expense = await addExpense({
+      id: body.clientRequestId,
       category: body.category || 'Supplies',
       description: body.description,
       amount: Number(body.amount),

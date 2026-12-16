@@ -1,5 +1,5 @@
 import { MENU_NAME_TA, SECTION_NAME_TA } from './translations';
-import type { DietaryType, MenuItem, ShopSettings } from './types';
+import type { ComboBundle, DietaryType, MenuItem, ShopSettings } from './types';
 
 export const DEFAULT_SETTINGS: ShopSettings = {
   shopName: 'SPICE KITCHEN',
@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   paperWidth: '58mm',
   receiptCopies: 1,
   autoPrintKotOnKioskOrder: false,
+  printerMode: 'browser',
   staffPin: '1234',
   ownerPin: '4321',
   requirePin: true,
@@ -307,5 +308,38 @@ export const BEVERAGE_SECTIONS = new Set([
 
 export function isBeverageSection(section: string): boolean {
   return BEVERAGE_SECTIONS.has(section);
+}
+
+export function createSeedCombos(): ComboBundle[] {
+  return [
+    {
+      id: 'combo-pammal-evening',
+      name: 'Pammal Evening Chai + Vada Pav Combo',
+      nameTa: 'பம்மல் மாலை மசாலா டீ + வடா பாவ் காம்போ',
+      description: '1 Masala Tea + 1 Hot Mumbai Vada Pav (Save ₹10)',
+      items: [
+        { name: 'Masala Tea', qty: 1 },
+        { name: 'Vada Pav', qty: 1 },
+      ],
+      price: 75,
+      originalPrice: 85,
+      active: true,
+      featured: true,
+    },
+    {
+      id: 'combo-coffee-omelette',
+      name: 'Filter Coffee + Classic Bread Omelette',
+      nameTa: 'ஃபில்டர் காபி + கிளாசிக் பிரெட் ஆம்லெட்',
+      description: '1 Pure Filter Coffee + 1 Classic Bread Omelette (Save ₹10)',
+      items: [
+        { name: 'Pure Filter Coffee', qty: 1 },
+        { name: 'Classic Bread Omelette', qty: 1 },
+      ],
+      price: 75,
+      originalPrice: 85,
+      active: true,
+      featured: true,
+    },
+  ];
 }
 

@@ -35,6 +35,7 @@ function sanitizePublicSettings(settings: ShopSettings) {
     paperWidth: settings.paperWidth,
     receiptCopies: settings.receiptCopies,
     autoPrintKotOnKioskOrder: settings.autoPrintKotOnKioskOrder,
+    printerMode: settings.printerMode,
     requirePin: settings.requirePin,
     posPresets: settings.posPresets,
     hasStaffPin: Boolean(settings.staffPin),

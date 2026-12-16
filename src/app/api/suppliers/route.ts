@@ -32,6 +32,7 @@ export async function POST(req: Request) {
     if (denied) return denied;
 
     const body = (await req.json()) as {
+      clientRequestId?: string;
       vendorName?: string;
       category?: string;
       quantityDesc?: string;
@@ -47,6 +48,7 @@ export async function POST(req: Request) {
     }
 
     const entry = await addSupplierEntry({
+      id: body.clientRequestId,
       vendorName: body.vendorName,
       category: body.category || 'Milk & Dairy',
       quantityDesc: body.quantityDesc || '-',

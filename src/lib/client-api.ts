@@ -1,4 +1,6 @@
 import type {
+  ComboBundle,
+  CustomerFeedback,
   CustomerLoyalty,
   MenuItem,
   Order,
@@ -7,6 +9,7 @@ import type {
   ShopSettings,
   StoreHealth,
   SupplierEntry,
+  ZReportEntry,
 } from './types';
 
 export type PublicShopSettings = Omit<ShopSettings, 'staffPin' | 'ownerPin'> & {
@@ -161,6 +164,27 @@ export async function fetchSuppliers(): Promise<SupplierEntry[]> {
   if (!res.ok) throw new Error('Failed to load suppliers');
   const data = (await res.json()) as { suppliers: SupplierEntry[] };
   return data.suppliers;
+}
+
+export async function fetchCombos(): Promise<ComboBundle[]> {
+  const res = await fetch(`/api/combos?_t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load combos');
+  const data = (await res.json()) as { combos: ComboBundle[] };
+  return data.combos;
+}
+
+export async function fetchZReports(): Promise<ZReportEntry[]> {
+  const res = await fetch(`/api/zreports?_t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load Z-Reports');
+  const data = (await res.json()) as { zreports: ZReportEntry[] };
+  return data.zreports;
+}
+
+export async function fetchFeedback(): Promise<CustomerFeedback[]> {
+  const res = await fetch(`/api/feedback?_t=${Date.now()}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load feedback');
+  const data = (await res.json()) as { feedback: CustomerFeedback[] };
+  return data.feedback;
 }
 
 export async function fetchPromos(): Promise<PromoCode[]> {

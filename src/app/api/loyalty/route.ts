@@ -9,7 +9,7 @@ export async function GET(req: Request) {
     const customer = await getCustomerByPhone(phone);
     if (!customer) {
       return NextResponse.json(
-        { found: false, visits: 0, rewardsRedeemed: 0, freeChaiAvailable: false, stamps: 0 },
+        { found: false, visits: 0, rewardsRedeemed: 0, freeChaiAvailable: false, stamps: 0, khataBalance: 0 },
         { headers: { 'Cache-Control': 'no-store' } }
       );
     }
@@ -21,6 +21,7 @@ export async function GET(req: Request) {
         rewardsRedeemed: customer.rewardsRedeemed,
         freeChaiAvailable: unclaimed >= 10,
         stamps: customer.visits % 10,
+        khataBalance: customer.khataBalance ?? 0,
       },
       { headers: { 'Cache-Control': 'no-store' } }
     );

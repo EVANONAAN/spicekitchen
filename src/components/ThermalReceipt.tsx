@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { MessageCircle, Printer, X } from 'lucide-react';
+import { MessageCircle, Printer, Usb, X } from 'lucide-react';
 import { formatDateTime, formatINR, type PublicShopSettings } from '@/lib/client-api';
+import { isWebSerialSupported, printThermalEscPos } from '@/lib/escpos';
 import { buildWhatsappBillUrl } from '@/lib/translations';
 import type { Order } from '@/lib/types';
 import { buildUpiUri, QrCodeBox } from './QrCodeBox';
@@ -19,10 +20,27 @@ export function ThermalReceiptModal({
   onClose: () => void;
 }) {
   const [mode, setMode] = useState<'bill' | 'kot'>(initialMode);
+  const [escPosStatus, setEscPosStatus] = useState<string | null>(null);
   const paperWidth = settings.paperWidth === '80mm' ? '80mm' : '58mm';
   const copies = settings.receiptCopies === 2 ? 2 : 1;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const whatsappBillUrl = buildWhatsappBillUrl(order, settings, origin);
+
+  async function handlePrint() {
+    setEscPosStatus(null);
+    if (settings.printerMode === 'webserial_58mm' && isWebSerialSupported()) {
+      try {
+        await printThermalEscPos(order, settings, mode);
+        setEscPosStatus('Sent directly to 58mm USB/Serial printer.');
+        return;
+      } catch (err) {
+        setEscPosStatus(
+          err instanceof Error ? `${err.message} Opening browser print.` : 'Opening browser print.'
+        );
+      }
+    }
+    window.print();
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-4">
@@ -84,15 +102,20 @@ export function ThermalReceiptModal({
         </div>
 
         <div className="flex flex-col gap-2 border-t border-stone-200 bg-stone-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5">
-          <a
-            href={whatsappBillUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 sm:w-auto sm:py-2"
-          >
-            <MessageCircle className="h-4 w-4" />
-            Send Bill on WhatsApp
-          </a>
+          <div className="flex flex-col gap-1">
+            <a
+              href={whatsappBillUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 sm:w-auto sm:py-2"
+            >
+              <MessageCircle className="h-4 w-4" />
+              Send Bill on WhatsApp
+            </a>
+            {escPosStatus ? (
+              <span className="text-[10px] font-semibold text-stone-600">{escPosStatus}</span>
+            ) : null}
+          </div>
           <div className="flex items-center justify-end gap-2">
             <button
               onClick={onClose}
@@ -101,11 +124,17 @@ export function ThermalReceiptModal({
               Close
             </button>
             <button
-              onClick={() => window.print()}
+              onClick={() => void handlePrint()}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#C30B12] px-4 py-2 text-xs font-semibold text-white hover:bg-[#9B080E] sm:flex-initial"
             >
-              <Printer className="h-4 w-4 text-[#FAC50F]" />
-              Print {mode === 'kot' ? 'KOT' : copies === 2 ? '2 Copies' : 'Bill'}
+              {settings.printerMode === 'webserial_58mm' ? (
+                <Usb className="h-4 w-4 text-[#FAC50F]" />
+              ) : (
+                <Printer className="h-4 w-4 text-[#FAC50F]" />
+              )}
+              {settings.printerMode === 'webserial_58mm'
+                ? `Direct Print ${mode === 'kot' ? 'KOT' : '58mm'}`
+                : `Print ${mode === 'kot' ? 'KOT' : copies === 2 ? '2 Copies' : 'Bill'}`}
             </button>
           </div>
         </div>
