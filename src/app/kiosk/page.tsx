@@ -150,7 +150,7 @@ export default function KioskPage() {
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [search, setSearch] = useState('');
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryType>('all');
-  const [activeSection, setActiveSection] = useState<string>('All');
+  const [activeSection, setActiveSection] = useState<string>(SECTION_ORDER[0] ?? 'Tea');
 
   // Customization modal state
   const [customizingItem, setCustomizingItem] = useState<MenuItem | null>(null);
@@ -395,14 +395,28 @@ export default function KioskPage() {
     };
   }, [kioskLocked]);
 
+  const sections = useMemo(() => {
+    const present = new Set(menu.filter((m) => !m.isAddon).map((m) => m.section));
+    const ordered = SECTION_ORDER.filter((s) => present.has(s));
+    for (const s of present) {
+      if (!ordered.includes(s)) ordered.push(s);
+    }
+    return ordered;
+  }, [menu]);
+
+  const effectiveSection = useMemo(
+    () => (sections.includes(activeSection) ? activeSection : sections[0] ?? 'Tea'),
+    [sections, activeSection]
+  );
+
   const resetForNextCustomer = useCallback(() => {
     setPlacedOrder(null);
     setPlacedLoyalty(null);
-    setActiveSection('All');
+    setActiveSection(sections[0] ?? 'Tea');
     setDietaryFilter('all');
     setOrderType('dine-in');
     setSearch('');
-  }, []);
+  }, [sections]);
 
   // 10-second auto-reset countdown on Order Confirmation Modal
   useEffect(() => {
@@ -443,22 +457,12 @@ export default function KioskPage() {
     setHoldProgress(0);
   }
 
-  const sections = useMemo(() => {
-    const present = new Set(menu.filter((m) => !m.isAddon).map((m) => m.section));
-    const ordered = SECTION_ORDER.filter((s) => present.has(s));
-    for (const s of present) {
-      if (!ordered.includes(s)) ordered.push(s);
-    }
-    return ordered;
-  }, [menu]);
-
   const addons = useMemo(() => menu.filter((m) => m.isAddon && m.available), [menu]);
 
   const filteredMenu = useMemo(() => {
     const q = search.trim().toLowerCase();
     return menu.filter((item) => {
-      if (item.isAddon && activeSection === 'All' && !q) return true;
-      if (activeSection !== 'All' && item.section !== activeSection) return false;
+      if (!q && item.section !== effectiveSection) return false;
       if (dietaryFilter !== 'all' && item.dietary !== dietaryFilter) return false;
       if (
         q &&
@@ -470,7 +474,7 @@ export default function KioskPage() {
       }
       return true;
     });
-  }, [menu, activeSection, dietaryFilter, search]);
+  }, [menu, effectiveSection, dietaryFilter, search]);
 
   const readyOrders = useMemo(
     () => orders.filter((o) => o.status === 'ready').slice(0, 8),
@@ -1003,16 +1007,6 @@ export default function KioskPage() {
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
-            <button
-              onClick={() => setActiveSection('All')}
-              className={`max-w-full rounded-2xl px-3.5 py-2 text-xs font-bold transition ${
-                activeSection === 'All'
-                  ? 'bg-[#C30B12] text-white shadow-sm'
-                  : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
-              }`}
-            >
-              {lang === 'ta' ? 'அனைத்தும்' : 'All Menu'}
-            </button>
             {sections.map((sec) => {
               const sched = settings.sectionSchedules?.[sec];
               const open = isSectionOpenNow(sched);
@@ -1021,7 +1015,7 @@ export default function KioskPage() {
                   key={sec}
                   onClick={() => setActiveSection(sec)}
                   className={`max-w-full rounded-2xl px-3.5 py-2 text-xs font-bold transition ${
-                    activeSection === sec
+                    effectiveSection === sec
                       ? 'bg-[#C30B12] text-white shadow-sm'
                       : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
                   }`}
