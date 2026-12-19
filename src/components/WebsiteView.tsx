@@ -23,7 +23,6 @@ import { formatINR, type PublicShopSettings } from '@/lib/client-api';
 import {
   getDietaryLabel,
   getMenuName,
-  getNoteLabel,
   getSectionName,
   normalizeWhatsappDigits,
   useAppLanguage,
@@ -145,7 +144,6 @@ export function WebsiteView({
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryType>('all');
   const [activeSection, setActiveSection] = useState<string>('All');
   const [openSections, setOpenSections] = useState<Set<string>>(() => new Set());
-  const [heroNotePreview, setHeroNotePreview] = useState<string>('Low Sugar');
 
   function toggleCategoryDropdown(section: string) {
     setOpenSections((prev) => {
@@ -288,29 +286,6 @@ export function WebsiteView({
                 : `${settings.tagline}. Customize every cup—low sugar, no sugar, ginger punch, or extra ice—straight on our counter tablet and hear your token called live when it's piping hot.`}
             </p>
 
-            {/* Quick Interactive Chai Mood Preview */}
-            <div className="mt-6 rounded-2xl border border-white/20 bg-black/35 p-3.5 shadow-sm backdrop-blur-md sm:inline-flex sm:items-center sm:gap-3">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#FAC50F]">
-                {lang === 'ta' ? 'உங்கள் விருப்பம்:' : 'Your Chai Style:'}
-              </span>
-              <div className="mt-2 flex flex-wrap gap-1.5 sm:mt-0">
-                {['No Sugar', 'Low Sugar', 'Ginger Extra', 'Low Ice', 'Strong'].map((mood) => (
-                  <button
-                    key={mood}
-                    type="button"
-                    onClick={() => setHeroNotePreview(mood)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                      heroNotePreview === mood
-                        ? 'bg-[#C30B12] text-white ring-1 ring-[#FAC50F]'
-                        : 'bg-white/15 text-white/90 hover:bg-white/25'
-                    }`}
-                  >
-                    {getNoteLabel(mood, lang)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             <div className="mt-6 flex flex-col gap-2.5 sm:mt-7 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
               <a
                 href="#live-menu"
@@ -326,9 +301,7 @@ export function WebsiteView({
                 className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-white/30 bg-white/95 px-6 py-3.5 text-sm font-bold text-[#1B1112] shadow-lg transition hover:bg-[#FAC50F] sm:w-auto"
               >
                 <Tablet className="h-4 w-4 text-[#C30B12]" />
-                {lang === 'ta'
-                  ? `இப்போது ஆர்டர் செய்க (${getNoteLabel(heroNotePreview, lang)})`
-                  : `Order Now (${heroNotePreview})`}
+                {lang === 'ta' ? 'இப்போது ஆர்டர் செய்க' : 'Order Now'}
               </Link>
             </div>
 
