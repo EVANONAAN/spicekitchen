@@ -1087,10 +1087,10 @@ export default function KioskPage() {
             </div>
           </div>
 
-          <div className="no-scrollbar mt-4 flex gap-2 overflow-x-auto pb-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             <button
               onClick={() => setActiveSection('All')}
-              className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
+              className={`max-w-full rounded-2xl px-3.5 py-2 text-xs font-bold transition ${
                 activeSection === 'All'
                   ? 'bg-[#C30B12] text-white shadow-sm'
                   : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
@@ -1105,7 +1105,7 @@ export default function KioskPage() {
                 <button
                   key={sec}
                   onClick={() => setActiveSection(sec)}
-                  className={`shrink-0 rounded-2xl px-4 py-2.5 text-xs font-bold transition ${
+                  className={`max-w-full rounded-2xl px-3.5 py-2 text-xs font-bold transition ${
                     activeSection === sec
                       ? 'bg-[#C30B12] text-white shadow-sm'
                       : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
