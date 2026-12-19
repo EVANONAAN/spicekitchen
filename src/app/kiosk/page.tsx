@@ -452,11 +452,6 @@ export default function KioskPage() {
     return ordered;
   }, [menu]);
 
-  const quickTopItems = useMemo(
-    () => menu.filter((m) => m.featured && m.available && !m.isAddon).slice(0, 6),
-    [menu]
-  );
-
   const addons = useMemo(() => menu.filter((m) => m.isAddon && m.available), [menu]);
 
   const filteredMenu = useMemo(() => {
@@ -699,40 +694,6 @@ export default function KioskPage() {
           notes: [],
         },
       ];
-    });
-  }
-
-  function addComboToCart(combo: ComboBundle) {
-    unlockAudio();
-    setAudioUnlocked(true);
-    setSelectedComboIds((prev) => [...prev, combo.id]);
-    setCart((prev) => {
-      const next = [...prev];
-      for (const ci of combo.items) {
-        const matched =
-          (ci.menuItemId ? menuById.get(ci.menuItemId) : undefined) ??
-          menu.find((m) => m.name.toLowerCase() === ci.name.toLowerCase());
-        if (matched && !isItemOrderable(matched)) continue;
-        const unitPrice = matched?.price ?? Math.round(combo.price / Math.max(1, combo.items.length));
-        const itemId = matched?.id ?? ci.menuItemId ?? `combo-${combo.id}-${ci.name}`;
-        const lineKey = `${itemId}__combo_${combo.id}`;
-        const existingIdx = next.findIndex((l) => l.lineKey === lineKey);
-        if (existingIdx >= 0) {
-          next[existingIdx] = { ...next[existingIdx], qty: next[existingIdx].qty + ci.qty };
-        } else {
-          next.push({
-            lineKey,
-            menuItemId: itemId,
-            name: ci.name,
-            section: matched?.section ?? 'Combos',
-            price: unitPrice,
-            qty: ci.qty,
-            notes: [],
-            customNote: `Combo: ${combo.name}`,
-          });
-        }
-      }
-      return next;
     });
   }
 
@@ -1009,52 +970,6 @@ export default function KioskPage() {
       <div className="mx-auto grid max-w-7xl gap-6 px-3 py-4 sm:px-6 sm:py-6 lg:grid-cols-12">
         {/* Menu Area */}
         <div className="min-w-0 lg:col-span-8">
-          {/* Counter Combo Bundles Strip */}
-          {combos.length > 0 && !search.trim() && activeSection === 'All' ? (
-            <div className="mb-3 rounded-2xl border border-[#C30B12]/25 bg-white p-3">
-              <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#C30B12]">
-                {lang === 'ta' ? 'பம்மல் சிறப்பு காம்போ (1-தட்டு)' : 'Value Combos (1-Tap Add)'}
-              </div>
-              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-                {combos.map((combo) => (
-                  <button
-                    key={combo.id}
-                    type="button"
-                    onClick={() => addComboToCart(combo)}
-                    className="flex shrink-0 items-center gap-2 rounded-xl border border-[#F7941D]/60 bg-[#FFF7E8] px-3 py-2 text-xs font-bold text-[#1B1112] transition hover:border-[#C30B12] hover:bg-[#FFEBD2]"
-                  >
-                    <span>{lang === 'ta' && combo.nameTa ? combo.nameTa : combo.name}</span>
-                    <span className="font-mono text-[#C30B12]">+{formatINR(combo.price)}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {/* Quick Order 1-Tap Favorites Strip */}
-          {quickTopItems.length > 0 && !search.trim() && activeSection === 'All' ? (
-            <div className="mb-4 rounded-2xl border border-[#F7941D]/45 bg-[#FFF7E8] p-3">
-              <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#8F2800] sm:text-xs">
-                <Sparkles className="h-3.5 w-3.5 text-[#C30B12]" />
-                {lang === 'ta' ? 'விரைவு ஆர்டர் (1-தட்டு)' : 'Quick Order (1-Tap Counter Favorites)'}
-              </div>
-              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-                {quickTopItems.filter(isItemOrderable).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => quickAdd(item)}
-                    className="flex shrink-0 items-center gap-2 rounded-xl border border-[#F7941D]/50 bg-white px-3 py-2 text-xs font-bold text-[#1B1112] shadow-2xs transition hover:border-[#C30B12] hover:bg-[#FFF1EE]"
-                  >
-                    <DietaryDot dietary={item.dietary} />
-                    <span>{getMenuName(item, lang)}</span>
-                    <span className="font-mono text-[#C30B12]">+{formatINR(item.price)}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
             <div className="relative flex-1">
               <Search className="absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#916E71]" />
