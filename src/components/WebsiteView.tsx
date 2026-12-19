@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  ChevronDown,
   Clock,
   Coffee,
   Flame,
@@ -143,7 +144,17 @@ export function WebsiteView({
   const [search, setSearch] = useState('');
   const [dietaryFilter, setDietaryFilter] = useState<'all' | DietaryType>('all');
   const [activeSection, setActiveSection] = useState<string>('All');
+  const [openSections, setOpenSections] = useState<Set<string>>(() => new Set());
   const [heroNotePreview, setHeroNotePreview] = useState<string>('Low Sugar');
+
+  function toggleCategoryDropdown(section: string) {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(section)) next.delete(section);
+      else next.add(section);
+      return next;
+    });
+  }
   const [flaskDrink, setFlaskDrink] = useState<'Masala Tea' | 'Filter Coffee' | 'Ginger Tea'>('Masala Tea');
   const [flaskCups, setFlaskCups] = useState<10 | 25 | 50>(25);
   const [snackBox, setSnackBox] = useState<'none' | 'samosa' | 'vadapav'>('samosa');
@@ -657,33 +668,60 @@ export function WebsiteView({
             </div>
           </div>
 
-          {/* Section Filter Pills */}
-          <div className="no-scrollbar mt-6 flex gap-2 overflow-x-auto pb-2">
-            <button
-              onClick={() => setActiveSection('All')}
-              className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
-                activeSection === 'All'
-                  ? 'bg-[#C30B12] text-white'
-                  : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
-              }`}
-            >
-              {lang === 'ta'
-                ? `அனைத்தும் (${initialMenu.length})`
-                : `All Sections (${initialMenu.length})`}
-            </button>
-            {sections.map((sec) => (
-              <button
-                key={sec}
-                onClick={() => setActiveSection(sec)}
-                className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
-                  activeSection === sec
-                    ? 'bg-[#C30B12] text-white'
-                    : 'border border-[#F1D8D6] bg-white text-[#5C3A3D] hover:bg-[#FFF1EE]'
-                }`}
+          {/* Category Selector + Expand/Collapse Controls */}
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={activeSection}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setActiveSection(val);
+                  if (val !== 'All') {
+                    setOpenSections(new Set([val]));
+                  }
+                }}
+                aria-label={lang === 'ta' ? 'வகை தேர்வு' : 'Filter by category'}
+                className="rounded-xl border border-[#ECCACA] bg-white px-3.5 py-2 text-xs font-bold text-[#1B1112] outline-none focus:border-[#C30B12]"
               >
-                {getSectionName(sec, lang)}
+                <option value="All">
+                  {lang === 'ta'
+                    ? `அனைத்து வகைகளும் (${sections.length})`
+                    : `All Categories (${sections.length})`}
+                </option>
+                {sections.map((sec) => (
+                  <option key={sec} value={sec}>
+                    {getSectionName(sec, lang)}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs font-medium text-[#6B4C4E]">
+                {lang === 'ta'
+                  ? 'உணவுகளைப் பார்க்க கீழே உள்ள வகையைத் தட்டவும்'
+                  : 'Tap any category below to open its menu items'}
+              </span>
+            </div>
+
+            {groupedMenu.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (openSections.size >= groupedMenu.length) {
+                    setOpenSections(new Set());
+                  } else {
+                    setOpenSections(new Set(groupedMenu.map(([s]) => s)));
+                  }
+                }}
+                className="rounded-xl border border-[#ECCACA] bg-white px-3.5 py-2 text-xs font-bold text-[#C30B12] transition hover:bg-[#FFF1EE]"
+              >
+                {openSections.size >= groupedMenu.length
+                  ? lang === 'ta'
+                    ? 'அனைத்தையும் மூடு'
+                    : 'Collapse All'
+                  : lang === 'ta'
+                  ? 'அனைத்தையும் திற'
+                  : 'Expand All'}
               </button>
-            ))}
+            ) : null}
           </div>
 
           {groupedMenu.length === 0 ? (
@@ -695,55 +733,90 @@ export function WebsiteView({
               </p>
             </div>
           ) : (
-            <div className="mt-8 space-y-10">
-              {groupedMenu.map(([section, items]) => (
-                <div key={section}>
-                  <div className="mb-4 flex items-center justify-between border-b border-[#F1D8D6] pb-2">
-                    <h3 className="font-display text-2xl font-bold text-[#1B1112]">
-                      {getSectionName(section, lang)}
-                    </h3>
-                    <span className="text-xs font-semibold text-[#916E71]">
-                      {items.length} {lang === 'ta' ? 'வகைகள்' : 'items'}
-                    </span>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {items.map((item) => (
-                      <div
-                        key={item.id}
-                        className={`flex items-center justify-between rounded-2xl border p-4 transition ${
-                          item.available
-                            ? 'border-[#F1D8D6] bg-white/95 hover:border-[#F7941D]'
-                            : 'border-stone-200 bg-stone-100/70 opacity-65'
+            <div className="mt-6 space-y-3">
+              {groupedMenu.map(([section, items]) => {
+                const isOpen =
+                  search.trim().length > 0 ||
+                  activeSection !== 'All' ||
+                  openSections.has(section);
+                const minPrice = Math.min(...items.map((i) => i.price));
+                const maxPrice = Math.max(...items.map((i) => i.price));
+                return (
+                  <div
+                    key={section}
+                    className="overflow-hidden rounded-2xl border border-[#F1D8D6] bg-white/95 shadow-2xs transition hover:border-[#F7941D]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleCategoryDropdown(section)}
+                      aria-expanded={isOpen}
+                      className="flex w-full items-center justify-between gap-3 px-4 py-4 text-left transition hover:bg-[#FFF8F6] sm:px-5"
+                    >
+                      <div className="min-w-0">
+                        <h3 className="font-display text-lg font-bold text-[#1B1112] sm:text-xl">
+                          {getSectionName(section, lang, items[0]?.sectionTa)}
+                        </h3>
+                        <p className="mt-0.5 text-xs text-[#6B4C4E]">
+                          {items.length} {lang === 'ta' ? 'வகைகள்' : 'items'} &bull;{' '}
+                          <span className="font-mono font-semibold text-[#C30B12]">
+                            {minPrice === maxPrice
+                              ? formatINR(minPrice)
+                              : `${formatINR(minPrice)} – ${formatINR(maxPrice)}`}
+                          </span>
+                        </p>
+                      </div>
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-transform ${
+                          isOpen
+                            ? 'rotate-180 bg-[#C30B12] text-white'
+                            : 'bg-[#FFF1EE] text-[#C30B12]'
                         }`}
                       >
-                        <div className="min-w-0 pr-3">
-                          <div className="flex items-center gap-2">
-                            <DietaryDot dietary={item.dietary} />
-                            <span className="truncate text-sm font-bold text-[#1B1112]">
-                              {getMenuName(item, lang)}
-                            </span>
+                        <ChevronDown className="h-4 w-4" />
+                      </span>
+                    </button>
+
+                    {isOpen ? (
+                      <div className="grid gap-3 border-t border-[#F9E4E2] bg-[#FFF8F6]/45 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {items.map((item) => (
+                          <div
+                            key={item.id}
+                            className={`flex items-center justify-between rounded-2xl border p-4 transition ${
+                              item.available
+                                ? 'border-[#F1D8D6] bg-white hover:border-[#F7941D]'
+                                : 'border-stone-200 bg-stone-100/70 opacity-65'
+                            }`}
+                          >
+                            <div className="min-w-0 pr-3">
+                              <div className="flex items-center gap-2">
+                                <DietaryDot dietary={item.dietary} />
+                                <span className="truncate text-sm font-bold text-[#1B1112]">
+                                  {getMenuName(item, lang)}
+                                </span>
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                {item.isAddon ? (
+                                  <span className="rounded-md bg-[#FFEBD2] px-2 py-0.5 text-[10px] font-bold text-[#8F2800]">
+                                    {lang === 'ta' ? 'கூடுதல்' : 'Add-on'}
+                                  </span>
+                                ) : null}
+                                {!item.available ? (
+                                  <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                                    {lang === 'ta' ? 'விற்றுத் தீர்ந்தது' : 'Sold Out'}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="shrink-0 font-mono text-base font-bold text-[#C30B12]">
+                              {formatINR(item.price)}
+                            </div>
                           </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            {item.isAddon ? (
-                              <span className="rounded-md bg-[#FFEBD2] px-2 py-0.5 text-[10px] font-bold text-[#8F2800]">
-                                {lang === 'ta' ? 'கூடுதல்' : 'Add-on'}
-                              </span>
-                            ) : null}
-                            {!item.available ? (
-                              <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
-                                {lang === 'ta' ? 'விற்றுத் தீர்ந்தது' : 'Sold Out'}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="shrink-0 font-mono text-base font-bold text-[#C30B12]">
-                          {formatINR(item.price)}
-                        </div>
+                        ))}
                       </div>
-                    ))}
+                    ) : null}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
