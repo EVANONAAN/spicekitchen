@@ -1298,19 +1298,38 @@ export default function PosPage() {
                                       .filter((l) => l.qty > 0)
                                   )
                                 }
+                                aria-label="Decrease quantity"
                                 className="rounded-lg border border-[#ECCACA] bg-white p-1"
                               >
                                 <Minus className="h-3 w-3" />
                               </button>
-                              <span className="w-5 text-center font-mono text-xs font-bold">
-                                {line.qty}
-                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={100}
+                                value={line.qty}
+                                aria-label={`Quantity for ${line.name}`}
+                                onFocus={(e) => e.currentTarget.select()}
+                                onChange={(e) => {
+                                  const next = Math.min(
+                                    100,
+                                    Math.max(1, Math.round(Number(e.target.value) || 1))
+                                  );
+                                  setPosCart((prev) =>
+                                    prev.map((l, i) => (i === idx ? { ...l, qty: next } : l))
+                                  );
+                                }}
+                                className="w-12 rounded-lg border border-[#ECCACA] bg-white py-0.5 text-center font-mono text-xs font-bold text-[#1B1112] outline-none focus:border-[#C30B12]"
+                              />
                               <button
                                 onClick={() =>
                                   setPosCart((prev) =>
-                                    prev.map((l, i) => (i === idx ? { ...l, qty: l.qty + 1 } : l))
+                                    prev.map((l, i) =>
+                                      i === idx ? { ...l, qty: Math.min(100, l.qty + 1) } : l
+                                    )
                                   )
                                 }
+                                aria-label="Increase quantity"
                                 className="rounded-lg border border-[#ECCACA] bg-white p-1"
                               >
                                 <Plus className="h-3 w-3" />
@@ -1737,17 +1756,38 @@ export default function PosPage() {
                               .filter((l) => l.qty > 0)
                           )
                         }
+                        aria-label="Decrease quantity"
                         className="rounded-lg border border-[#ECCACA] bg-white p-1"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
-                      <span className="w-5 text-center font-mono font-bold">{line.qty}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={line.qty}
+                        aria-label={`Quantity for ${line.name}`}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) => {
+                          const next = Math.min(
+                            100,
+                            Math.max(1, Math.round(Number(e.target.value) || 1))
+                          );
+                          setEditItems((prev) =>
+                            prev.map((l, i) => (i === idx ? { ...l, qty: next } : l))
+                          );
+                        }}
+                        className="w-14 rounded-lg border border-[#ECCACA] bg-white py-0.5 text-center font-mono text-xs font-bold text-[#1B1112] outline-none focus:border-[#C30B12]"
+                      />
                       <button
                         onClick={() =>
                           setEditItems((prev) =>
-                            prev.map((l, i) => (i === idx ? { ...l, qty: l.qty + 1 } : l))
+                            prev.map((l, i) =>
+                              i === idx ? { ...l, qty: Math.min(100, l.qty + 1) } : l
+                            )
                           )
                         }
+                        aria-label="Increase quantity"
                         className="rounded-lg border border-[#ECCACA] bg-white p-1"
                       >
                         <Plus className="h-3.5 w-3.5" />

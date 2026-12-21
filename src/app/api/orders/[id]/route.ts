@@ -59,7 +59,7 @@ export async function PATCH(
       const menuById = new Map(menu.map((m) => [m.id, m]));
       normalizedItems = [];
       for (const raw of body.items) {
-        const qty = Math.min(50, Math.max(1, Math.round(Number(raw.qty ?? 1))));
+        const qty = Math.min(100, Math.max(1, Math.round(Number(raw.qty ?? 1))));
         const matched = raw.menuItemId ? menuById.get(raw.menuItemId) : undefined;
         if (matched) {
           normalizedItems.push({

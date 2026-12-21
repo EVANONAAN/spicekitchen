@@ -626,7 +626,7 @@ export default function KioskPage() {
       if (existingIdx >= 0) {
         next[existingIdx] = {
           ...next[existingIdx],
-          qty: next[existingIdx].qty + addableQty,
+          qty: Math.min(100, next[existingIdx].qty + addableQty),
         };
       } else {
         next.push({
@@ -635,7 +635,7 @@ export default function KioskPage() {
           name: customizingItem.name,
           section: customizingItem.section,
           price: customizingItem.price,
-          qty: addableQty,
+          qty: Math.min(100, addableQty),
           notes: sortedNotes,
           customNote: cleanCustom || undefined,
         });
@@ -683,7 +683,7 @@ export default function KioskPage() {
       const idx = prev.findIndex((l) => l.lineKey === lineKey);
       if (idx >= 0) {
         const copy = [...prev];
-        copy[idx] = { ...copy[idx], qty: copy[idx].qty + 1 };
+        copy[idx] = { ...copy[idx], qty: Math.min(100, copy[idx].qty + 1) };
         return copy;
       }
       return [
@@ -717,7 +717,11 @@ export default function KioskPage() {
         }
       }
       return prev
-        .map((line) => (line.lineKey === lineKey ? { ...line, qty: line.qty + delta } : line))
+        .map((line) =>
+          line.lineKey === lineKey
+            ? { ...line, qty: Math.min(100, line.qty + delta) }
+            : line
+        )
         .filter((line) => line.qty > 0);
     });
   }
@@ -1268,7 +1272,7 @@ export default function KioskPage() {
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
-                        <span className="w-6 text-center font-mono text-xs font-bold">
+                        <span className="min-w-7 text-center font-mono text-xs font-bold">
                           {line.qty}
                         </span>
                         <button
@@ -1463,9 +1467,9 @@ export default function KioskPage() {
                   >
                     <Minus className="h-4 w-4" />
                   </button>
-                  <span className="w-6 text-center font-mono text-base font-bold">{modalQty}</span>
+                  <span className="min-w-8 text-center font-mono text-base font-bold">{modalQty}</span>
                   <button
-                    onClick={() => setModalQty((q) => Math.min(50, q + 1))}
+                    onClick={() => setModalQty((q) => Math.min(100, q + 1))}
                     aria-label="Increase quantity"
                     className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#ECCACA] bg-white text-[#1B1112]"
                   >

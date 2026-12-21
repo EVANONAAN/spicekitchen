@@ -159,7 +159,7 @@ export async function POST(req: Request) {
     const normalizedItems: OrderItem[] = [];
     const requestedTotals = new Map<string, number>();
     for (const raw of body.items) {
-      const qty = Math.min(50, Math.max(1, Math.round(Number(raw.qty ?? 1))));
+      const qty = Math.min(100, Math.max(1, Math.round(Number(raw.qty ?? 1))));
       const cleanCustomNote = raw.customNote?.trim().slice(0, 120) || undefined;
       const matched = raw.menuItemId ? menuById.get(raw.menuItemId) : undefined;
       if (matched) {
