@@ -1,6 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { neon } from '@neondatabase/serverless';
+import {
+  getShopDateString,
+  getShopDayKey as computeShopDayKey,
+  resolveOrderTimestampForBillDate,
+} from './bill-date';
 import { createSeedCombos, createSeedMenu, DEFAULT_SETTINGS } from './menu-seed';
 import type {
   ComboBundle,
@@ -44,16 +49,7 @@ function getSql(): SqlTag {
 }
 
 function getShopDayKey(): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
-  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
-  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
-  return `${y}${m}${d}`;
+  return computeShopDayKey(new Date());
 }
 
 export function normalizeIndianPhone(raw: string | undefined): string | null {
@@ -1206,6 +1202,7 @@ export interface CreateOrderInput {
   paymentSplit?: PaymentSplit;
   cashierName?: string;
   status?: OrderStatus;
+  billDate?: string;
 }
 
 export async function createOrder(
@@ -1215,10 +1212,16 @@ export async function createOrder(
   const subtotal = input.items.reduce((sum, item) => sum + item.price * item.qty, 0);
   const manualDiscount = Math.max(0, Math.min(subtotal, Math.round(Number(input.discount ?? 0))));
   const now = new Date().toISOString();
+  const todayStr = getShopDateString();
+  const customBill =
+    input.billDate && input.billDate.trim() !== todayStr
+      ? resolveOrderTimestampForBillDate(input.billDate)
+      : null;
+  const orderTimestamp = customBill ? customBill.createdAt : now;
   const status: OrderStatus = input.status ?? 'pending';
   const orderType: OrderType = input.orderType ?? 'dine-in';
   const source: OrderSource = input.source ?? 'kiosk';
-  const dayKey = getShopDayKey();
+  const dayKey = customBill ? customBill.dayKey : getShopDayKey();
   const counterKey = `daily_token_${dayKey}`;
   const normalizedPhone = normalizeIndianPhone(input.customerPhone);
   const cleanName = (input.customerName || 'Counter Guest').trim();
@@ -1340,7 +1343,7 @@ export async function createOrder(
     `;
     const tokenNumber = Number(counterRows[0]?.value ?? 1);
     const id = `SK-${dayKey}-${String(tokenNumber).padStart(3, '0')}`;
-    const readyAt = status === 'ready' ? now : null;
+    const readyAt = status === 'ready' ? orderTimestamp : null;
     const voiceAnnouncedCount = status === 'ready' ? 1 : 0;
 
     const rows = await sql`
@@ -1352,7 +1355,7 @@ export async function createOrder(
         tax_rate, tax_amount, total, aggregator_fee, cashier_name,
         status, payment_status, payment_method, payment_split, upi_claimed, voice_announced_count
       ) VALUES (
-        ${id}, ${tokenNumber}, ${cleanReqId ?? null}, ${now}, ${now}, ${readyAt},
+        ${id}, ${tokenNumber}, ${cleanReqId ?? null}, ${orderTimestamp}, ${now}, ${readyAt},
         ${cleanName},
         ${normalizedPhone},
         ${input.tableLabel?.trim() || null},
@@ -1390,7 +1393,7 @@ export async function createOrder(
       const khataInc = input.paymentMethod === 'khata' ? total : 0;
       const custRows = await sql`
         INSERT INTO sk_customers (phone, name, visits, rewards_redeemed, total_spent, khata_balance, last_order_id, last_visit_at)
-        VALUES (${normalizedPhone}, ${cleanName}, 1, ${redeemInc}, ${total}, ${khataInc}, ${id}, ${now})
+        VALUES (${normalizedPhone}, ${cleanName}, 1, ${redeemInc}, ${total}, ${khataInc}, ${id}, ${orderTimestamp})
         ON CONFLICT (phone) DO UPDATE SET
           name = CASE WHEN EXCLUDED.name <> 'Counter Guest' THEN EXCLUDED.name ELSE sk_customers.name END,
           visits = sk_customers.visits + 1,
@@ -1471,9 +1474,9 @@ export async function createOrder(
       id,
       tokenNumber,
       clientRequestId: cleanReqId,
-      createdAt: now,
+      createdAt: orderTimestamp,
       updatedAt: now,
-      readyAt: status === 'ready' ? now : null,
+      readyAt: status === 'ready' ? orderTimestamp : null,
       customerName: cleanName,
       customerPhone: normalizedPhone ?? undefined,
       tableLabel: input.tableLabel?.trim() || undefined,
@@ -1564,6 +1567,7 @@ export interface UpdateOrderPatch {
   cancelReason?: string;
   customerPhone?: string;
   reannounce?: boolean;
+  billDate?: string;
 }
 
 function computeStockRestorationMap(
@@ -1661,9 +1665,14 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
       patch.cancelReason !== undefined ? patch.cancelReason.trim() || null : current.cancelReason ?? null;
     const nextSplit =
       patch.paymentSplit !== undefined ? patch.paymentSplit : current.paymentSplit ?? null;
+    const resolvedBillDate = patch.billDate
+      ? resolveOrderTimestampForBillDate(patch.billDate, current.createdAt)
+      : null;
+    const nextCreatedAt = resolvedBillDate ? resolvedBillDate.createdAt : current.createdAt;
 
     const rows = await sql`
       UPDATE sk_orders SET
+        created_at = ${nextCreatedAt},
         items = ${JSON.stringify(nextItems)}::jsonb,
         subtotal = ${nextSubtotal},
         status = ${nextStatus},
@@ -1904,8 +1913,14 @@ export async function updateOrder(id: string, patch: UpdateOrderPatch): Promise<
       }
     }
 
+    const resolvedBillDate = patch.billDate
+      ? resolveOrderTimestampForBillDate(patch.billDate, current.createdAt)
+      : null;
+    const nextCreatedAt = resolvedBillDate ? resolvedBillDate.createdAt : current.createdAt;
+
     const updated: Order = {
       ...current,
+      createdAt: nextCreatedAt,
       items: nextItems,
       subtotal: nextSubtotal,
       status: nextStatus,

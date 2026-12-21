@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppNav } from '@/components/AppNav';
+import { BillDateBox } from '@/components/BillDateBox';
 import { DietaryDot } from '@/components/DietaryDot';
 import { PinGate } from '@/components/PinGate';
 import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
@@ -43,6 +44,7 @@ import {
   isBeverageSection,
   SECTION_ORDER,
 } from '@/lib/menu-seed';
+import { getShopDateString } from '@/lib/bill-date';
 import { getMenuName, getSectionName, useAppLanguage } from '@/lib/i18n';
 import {
   checkLoyaltyOfflineSafe,
@@ -106,6 +108,8 @@ export default function PosPage() {
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const [editItems, setEditItems] = useState<OrderItem[]>([]);
   const [editItemSearch, setEditItemSearch] = useState('');
+  const [editBillDate, setEditBillDate] = useState('');
+  const [editBillDateLocked, setEditBillDateLocked] = useState(true);
 
   // Cancel Order modal
   const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
@@ -130,6 +134,8 @@ export default function PosPage() {
   const [posOrderType, setPosOrderType] = useState<OrderType>('dine-in');
   const [posOrderSource, setPosOrderSource] = useState<OrderSource>('pos');
   const [posCashierName, setPosCashierName] = useState('');
+  const [posBillDate, setPosBillDate] = useState('');
+  const [posBillDateLocked, setPosBillDateLocked] = useState(true);
   const [posDiscount, setPosDiscount] = useState('0');
   const [posPayMethod, setPosPayMethod] = useState<
     'unpaid' | 'cash' | 'upi' | 'card' | 'split' | 'khata'
@@ -210,6 +216,7 @@ export default function PosPage() {
   useEffect(() => {
     const initTimer = setTimeout(() => {
       setNowMs(Date.now());
+      setPosBillDate((prev) => prev || getShopDateString());
       void loadAll();
     }, 0);
     const slaTimer = setInterval(() => {
@@ -296,6 +303,7 @@ export default function PosPage() {
       cancelReason?: string;
       reannounce?: boolean;
       customerPhone?: string;
+      billDate?: string;
       items?: OrderItem[];
     }
   ): Promise<Order | null> {
@@ -532,6 +540,7 @@ export default function PosPage() {
         orderType: posOrderType,
         source: posOrderSource,
         cashierName: posCashierName.trim() || undefined,
+        billDate: posBillDate || undefined,
         items: posCart,
         orderNote: posNote.trim(),
         discount: posManualDisc,
@@ -613,7 +622,11 @@ export default function PosPage() {
 
   async function saveEditedOrder() {
     if (!editingOrder || editItems.length === 0) return;
-    await patchOrder(editingOrder.id, { items: editItems });
+    const origDate = getShopDateString(new Date(editingOrder.createdAt));
+    await patchOrder(editingOrder.id, {
+      items: editItems,
+      billDate: editBillDate && editBillDate !== origDate ? editBillDate : undefined,
+    });
     setEditingOrder(null);
   }
 
@@ -1066,6 +1079,8 @@ export default function PosPage() {
                                 setEditingOrder(order);
                                 setEditItems(order.items.map((i) => ({ ...i })));
                                 setEditItemSearch('');
+                                setEditBillDate(getShopDateString(new Date(order.createdAt)));
+                                setEditBillDateLocked(true);
                               }}
                               className="flex items-center justify-center rounded-xl border border-[#ECCACA] bg-white px-2.5 py-2 text-xs font-bold text-[#1B1112] hover:bg-[#FFF8F6]"
                               title="Edit Items / Qty"
@@ -1206,6 +1221,16 @@ export default function PosPage() {
                   <h2 className="font-display text-xl font-bold text-[#1B1112]">
                     Walk-In Counter Bill
                   </h2>
+
+                  <div className="mt-3">
+                    <BillDateBox
+                      value={posBillDate}
+                      locked={posBillDateLocked}
+                      onChange={setPosBillDate}
+                      onToggleLock={() => setPosBillDateLocked((v) => !v)}
+                      onResetToday={() => setPosBillDate(getShopDateString())}
+                    />
+                  </div>
 
                   <div className="mt-3 grid grid-cols-2 gap-2">
                     <input
@@ -1717,6 +1742,15 @@ export default function PosPage() {
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              <BillDateBox
+                value={editBillDate}
+                locked={editBillDateLocked}
+                label="Order Bill Date"
+                onChange={setEditBillDate}
+                onToggleLock={() => setEditBillDateLocked((v) => !v)}
+                onResetToday={() => setEditBillDate(getShopDateString())}
+              />
+
               <div className="space-y-2">
                 {editItems.map((line, idx) => (
                   <div

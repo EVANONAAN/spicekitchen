@@ -29,6 +29,7 @@ export async function PATCH(
       cancelReason?: string;
       customerPhone?: string;
       reannounce?: boolean;
+      billDate?: string;
       items?: Array<{
         menuItemId?: string;
         name?: string;
@@ -103,6 +104,7 @@ export async function PATCH(
       cancelReason: body.cancelReason,
       customerPhone: body.customerPhone,
       reannounce: body.reannounce,
+      billDate: body.billDate,
       items: normalizedItems,
     });
 

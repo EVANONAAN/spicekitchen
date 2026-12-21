@@ -1,6 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
+import { resolveOrderTimestampForBillDate } from './bill-date';
 import { broadcastSync, type PublicShopSettings } from './client-api';
 import { createSeedCombos, createSeedMenu, DEFAULT_SETTINGS } from './menu-seed';
 import type {
@@ -398,6 +399,7 @@ export interface OfflineCreateOrderPayload {
   paymentSplit?: PaymentSplit;
   cashierName?: string;
   status?: OrderStatus;
+  billDate?: string;
 }
 
 export async function createOrderOfflineAware(
@@ -505,15 +507,19 @@ export async function createOrderOfflineAware(
     const discount = Math.min(subtotal, manualDiscount + promoDiscount + comboDiscount + loyaltyDiscount);
     const total = Math.max(0, Math.round((subtotal - discount + parcelCharge) * 100) / 100);
     const now = new Date().toISOString();
+    const resolvedBillTs = payload.billDate
+      ? resolveOrderTimestampForBillDate(payload.billDate)
+      : null;
+    const orderCreatedAt = resolvedBillTs ? resolvedBillTs.createdAt : now;
     const localId = `LOCAL-${String(offSeq).padStart(3, '0')}`;
 
     const localOrder: Order = {
       id: localId,
       tokenNumber: 900 + offSeq,
       clientRequestId,
-      createdAt: now,
+      createdAt: orderCreatedAt,
       updatedAt: now,
-      readyAt: payload.status === 'ready' ? now : null,
+      readyAt: payload.status === 'ready' ? orderCreatedAt : null,
       customerName: payload.customerName?.trim() || 'Counter Guest',
       customerPhone: payload.customerPhone?.trim() || undefined,
       tableLabel: payload.tableLabel?.trim() || undefined,
@@ -584,9 +590,14 @@ export async function patchOrderOfflineAware(
     let updatedOrder: Order | null = null;
     const nextOffline = offlineOrders.map((o) => {
       if (o.id !== id) return o;
+      const patchBillDate =
+        typeof patch.billDate === 'string'
+          ? resolveOrderTimestampForBillDate(patch.billDate, o.createdAt)?.createdAt
+          : undefined;
       updatedOrder = {
         ...o,
         ...(patch as Partial<Order>),
+        createdAt: patchBillDate ?? o.createdAt,
         updatedAt: new Date().toISOString(),
       };
       return updatedOrder;
@@ -622,9 +633,14 @@ export async function patchOrderOfflineAware(
     let updatedOrder: Order | null = null;
     const nextOrders = cachedOrders.map((o) => {
       if (o.id !== id) return o;
+      const patchBillDate =
+        typeof patch.billDate === 'string'
+          ? resolveOrderTimestampForBillDate(patch.billDate, o.createdAt)?.createdAt
+          : undefined;
       updatedOrder = {
         ...o,
         ...(patch as Partial<Order>),
+        createdAt: patchBillDate ?? o.createdAt,
         updatedAt: new Date().toISOString(),
       };
       return updatedOrder;

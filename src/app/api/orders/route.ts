@@ -95,6 +95,7 @@ export async function POST(req: Request) {
       paymentSplit?: PaymentSplit;
       cashierName?: string;
       status?: OrderStatus;
+      billDate?: string;
     };
 
     const settings = await getSettings();
@@ -250,6 +251,7 @@ export async function POST(req: Request) {
       paymentSplit: staffPrivileged ? body.paymentSplit : undefined,
       cashierName: staffPrivileged ? body.cashierName : undefined,
       status: staffPrivileged ? body.status : 'pending',
+      billDate: staffPrivileged ? body.billDate : undefined,
     });
 
     metric('orders.created', 1, { outcome: 'success', source });
