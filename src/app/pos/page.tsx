@@ -11,9 +11,7 @@ import {
   Edit3,
   Gift,
   MessageCircle,
-  Minus,
   Monitor,
-  Plus,
   Printer,
   ReceiptText,
   RefreshCw,
@@ -28,6 +26,7 @@ import { AppNav } from '@/components/AppNav';
 import { DietaryDot } from '@/components/DietaryDot';
 import { PinGate } from '@/components/PinGate';
 import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
+import { QuantityControl } from '@/components/QuantityControl';
 import { SyncStatusPill } from '@/components/SyncStatusPill';
 import { ThermalReceiptModal } from '@/components/ThermalReceipt';
 import {
@@ -1290,50 +1289,31 @@ export default function PosPage() {
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-bold text-[#1B1112]">{line.name}</span>
                             <div className="flex items-center gap-2">
-                              <button
-                                onClick={() =>
+                              <QuantityControl
+                                value={line.qty}
+                                max={100}
+                                allowDecrementBelowMin
+                                itemLabel={line.name}
+                                onChange={(nextQty) =>
+                                  setPosCart((prev) =>
+                                    prev.map((l, i) => (i === idx ? { ...l, qty: nextQty } : l))
+                                  )
+                                }
+                                onDecrement={() =>
                                   setPosCart((prev) =>
                                     prev
                                       .map((l, i) => (i === idx ? { ...l, qty: l.qty - 1 } : l))
                                       .filter((l) => l.qty > 0)
                                   )
                                 }
-                                aria-label="Decrease quantity"
-                                className="rounded-lg border border-[#ECCACA] bg-white p-1"
-                              >
-                                <Minus className="h-3 w-3" />
-                              </button>
-                              <input
-                                type="number"
-                                min={1}
-                                max={100}
-                                value={line.qty}
-                                aria-label={`Quantity for ${line.name}`}
-                                onFocus={(e) => e.currentTarget.select()}
-                                onChange={(e) => {
-                                  const next = Math.min(
-                                    100,
-                                    Math.max(1, Math.round(Number(e.target.value) || 1))
-                                  );
-                                  setPosCart((prev) =>
-                                    prev.map((l, i) => (i === idx ? { ...l, qty: next } : l))
-                                  );
-                                }}
-                                className="w-12 rounded-lg border border-[#ECCACA] bg-white py-0.5 text-center font-mono text-xs font-bold text-[#1B1112] outline-none focus:border-[#C30B12]"
-                              />
-                              <button
-                                onClick={() =>
+                                onIncrement={() =>
                                   setPosCart((prev) =>
                                     prev.map((l, i) =>
                                       i === idx ? { ...l, qty: Math.min(100, l.qty + 1) } : l
                                     )
                                   )
                                 }
-                                aria-label="Increase quantity"
-                                className="rounded-lg border border-[#ECCACA] bg-white p-1"
-                              >
-                                <Plus className="h-3 w-3" />
-                              </button>
+                              />
                               <button
                                 onClick={() =>
                                   setPosCart((prev) => prev.filter((_, i) => i !== idx))
@@ -1747,52 +1727,31 @@ export default function PosPage() {
                       <div className="font-bold text-[#1B1112]">{line.name}</div>
                       <div className="font-mono text-[#6B4C4E]">{formatINR(line.price)} each</div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() =>
-                          setEditItems((prev) =>
-                            prev
-                              .map((l, i) => (i === idx ? { ...l, qty: l.qty - 1 } : l))
-                              .filter((l) => l.qty > 0)
+                    <QuantityControl
+                      value={line.qty}
+                      max={100}
+                      allowDecrementBelowMin
+                      itemLabel={line.name}
+                      onChange={(nextQty) =>
+                        setEditItems((prev) =>
+                          prev.map((l, i) => (i === idx ? { ...l, qty: nextQty } : l))
+                        )
+                      }
+                      onDecrement={() =>
+                        setEditItems((prev) =>
+                          prev
+                            .map((l, i) => (i === idx ? { ...l, qty: l.qty - 1 } : l))
+                            .filter((l) => l.qty > 0)
+                        )
+                      }
+                      onIncrement={() =>
+                        setEditItems((prev) =>
+                          prev.map((l, i) =>
+                            i === idx ? { ...l, qty: Math.min(100, l.qty + 1) } : l
                           )
-                        }
-                        aria-label="Decrease quantity"
-                        className="rounded-lg border border-[#ECCACA] bg-white p-1"
-                      >
-                        <Minus className="h-3.5 w-3.5" />
-                      </button>
-                      <input
-                        type="number"
-                        min={1}
-                        max={100}
-                        value={line.qty}
-                        aria-label={`Quantity for ${line.name}`}
-                        onFocus={(e) => e.currentTarget.select()}
-                        onChange={(e) => {
-                          const next = Math.min(
-                            100,
-                            Math.max(1, Math.round(Number(e.target.value) || 1))
-                          );
-                          setEditItems((prev) =>
-                            prev.map((l, i) => (i === idx ? { ...l, qty: next } : l))
-                          );
-                        }}
-                        className="w-14 rounded-lg border border-[#ECCACA] bg-white py-0.5 text-center font-mono text-xs font-bold text-[#1B1112] outline-none focus:border-[#C30B12]"
-                      />
-                      <button
-                        onClick={() =>
-                          setEditItems((prev) =>
-                            prev.map((l, i) =>
-                              i === idx ? { ...l, qty: Math.min(100, l.qty + 1) } : l
-                            )
-                          )
-                        }
-                        aria-label="Increase quantity"
-                        className="rounded-lg border border-[#ECCACA] bg-white p-1"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                        )
+                      }
+                    />
                   </div>
                 ))}
               </div>

@@ -17,9 +17,7 @@ import {
   Gift,
   Lock,
   MessageCircle,
-  Minus,
   Phone,
-  Plus,
   Search,
   ShoppingBag,
   Sparkles,
@@ -34,6 +32,7 @@ import { AppNav } from '@/components/AppNav';
 import { DietaryDot } from '@/components/DietaryDot';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { buildUpiUri, QrCodeBox } from '@/components/QrCodeBox';
+import { QuantityControl } from '@/components/QuantityControl';
 import { SyncStatusPill } from '@/components/SyncStatusPill';
 import {
   broadcastSync,
@@ -726,6 +725,30 @@ export default function KioskPage() {
     });
   }
 
+  function setCartLineQty(lineKey: string, nextQty: number) {
+    setCart((prev) => {
+      const target = prev.find((l) => l.lineKey === lineKey);
+      if (!target) return prev;
+      let maxAllowed = 100;
+      const item = menuById.get(target.menuItemId);
+      if (item) {
+        const cap = getStockCap(item);
+        if (cap !== null) {
+          const otherQty = getCartQtyForItem(item.id, prev) - target.qty;
+          const remainingAllowance = Math.max(1, cap - otherQty);
+          if (nextQty > remainingAllowance) {
+            setErrorMsg(`Max batch stock (${cap}) reached for ${item.name}.`);
+          }
+          maxAllowed = Math.min(100, remainingAllowance);
+        }
+      }
+      const clamped = Math.min(maxAllowed, Math.max(1, Math.round(nextQty)));
+      return prev.map((line) =>
+        line.lineKey === lineKey ? { ...line, qty: clamped } : line
+      );
+    });
+  }
+
   // Dynamic Promo Min-Order Re-Validation when cart changes
   useEffect(() => {
     if (!appliedPromo) return;
@@ -1265,23 +1288,24 @@ export default function KioskPage() {
                     ) : null}
 
                     <div className="mt-2.5 flex items-center justify-between">
-                      <div className="flex items-center gap-2 rounded-xl border border-[#ECCACA] bg-white px-1.5 py-1">
-                        <button
-                          onClick={() => updateCartQty(line.lineKey, -1)}
-                          className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="min-w-7 text-center font-mono text-xs font-bold">
-                          {line.qty}
-                        </span>
-                        <button
-                          onClick={() => updateCartQty(line.lineKey, 1)}
-                          className="rounded-lg p-1 text-stone-600 hover:bg-stone-100"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      {(() => {
+                        const item = menuById.get(line.menuItemId);
+                        const cap = item ? getStockCap(item) : null;
+                        const otherQty = item ? getCartQtyForItem(item.id) - line.qty : 0;
+                        const lineMax =
+                          cap !== null ? Math.min(100, Math.max(1, cap - otherQty)) : 100;
+                        return (
+                          <QuantityControl
+                            value={line.qty}
+                            max={lineMax}
+                            allowDecrementBelowMin
+                            itemLabel={getMenuName(item ?? { name: line.name }, lang)}
+                            onChange={(nextQty) => setCartLineQty(line.lineKey, nextQty)}
+                            onDecrement={() => updateCartQty(line.lineKey, -1)}
+                            onIncrement={() => updateCartQty(line.lineKey, 1)}
+                          />
+                        );
+                      })()}
                       <span className="font-mono text-sm font-bold text-[#C30B12]">
                         {formatINR(line.price * line.qty)}
                       </span>
@@ -1459,23 +1483,21 @@ export default function KioskPage() {
                 <span className="text-sm font-bold text-[#1B1112]">
                   {lang === 'ta' ? 'அளவு' : 'Quantity'}
                 </span>
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => setModalQty((q) => Math.max(1, q - 1))}
-                    aria-label="Decrease quantity"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#ECCACA] bg-white text-[#1B1112]"
-                  >
-                    <Minus className="h-4 w-4" />
-                  </button>
-                  <span className="min-w-8 text-center font-mono text-base font-bold">{modalQty}</span>
-                  <button
-                    onClick={() => setModalQty((q) => Math.min(100, q + 1))}
-                    aria-label="Increase quantity"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#ECCACA] bg-white text-[#1B1112]"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                </div>
+                {(() => {
+                  const cap = getStockCap(customizingItem);
+                  const inCart = getCartQtyForItem(customizingItem.id);
+                  const modalMax =
+                    cap !== null ? Math.min(100, Math.max(1, cap - inCart)) : 100;
+                  return (
+                    <QuantityControl
+                      value={modalQty}
+                      max={modalMax}
+                      size="md"
+                      itemLabel={getMenuName(customizingItem, lang)}
+                      onChange={setModalQty}
+                    />
+                  );
+                })()}
               </div>
 
               <div>
